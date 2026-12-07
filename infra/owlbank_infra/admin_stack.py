@@ -533,8 +533,10 @@ class AdminStack(Stack):
             description="OwlBank admin console API (Cognito authorizer on every method; reachable "
                         "only through the console's CloudFront distribution)",
             endpoint_types=[apigw.EndpointType.REGIONAL],
-            # The account-level CloudWatch role is set by OwlBankApi (app_builder orders the
-            # stacks); a second AWS::ApiGateway::Account here would fight over that singleton.
+            # The stage logs through the role the account setting names: OwlBankApi sets it only
+            # when it manages the role, otherwise it is the account's existing one (app_builder
+            # orders the stacks). A second AWS::ApiGateway::Account here would fight over that
+            # singleton.
             cloud_watch_role=False,
             deploy_options=apigw.StageOptions(
                 stage_name=API_STAGE,

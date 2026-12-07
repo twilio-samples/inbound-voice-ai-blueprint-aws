@@ -468,6 +468,10 @@ class InfraConfig:
     bridge_image_digest: str | None = None
     #: Accept a Runtime in a single supported AZ at ``stage=prod``.
     agentcore_single_az_ack: bool = False
+    #: ``manageApiGatewayAccountRole``: whether ``OwlBankApi`` manages the account's API Gateway
+    #: logging role. ``None`` (not set) leaves it to preflight's cached decision, see
+    #: :mod:`owlbank_infra.apigw_account`.
+    manage_apigw_account_role: bool | None = None
     #: Optional explicit AZ names of the VPC (exactly two, in ``region``). ``None`` keeps
     #: :attr:`azs` as before (``<region>a``, ``<region>b``). The only setting that changes the VPC.
     availability_zones: tuple[str, ...] | None = None
@@ -1186,6 +1190,13 @@ def _bool(ctx: Mapping[str, Any], key: str, default: bool) -> bool:
     raise ConfigError(f"context {key!r} must be true or false, got {raw!r}")
 
 
+def _opt_bool(ctx: Mapping[str, Any], key: str) -> bool | None:
+    """An optional ``true``/``false`` (a bool, or the string the CLI passes); missing -> ``None``."""
+    if ctx.get(key) in (None, ""):
+        return None
+    return _bool(ctx, key, False)
+
+
 def _admin_console(ctx: Mapping[str, Any], *, stage: str, region: str) -> bool:
     """``adminConsole``: default on for ``dev`` and ``test``, off for ``prod``.
 
@@ -1429,6 +1440,7 @@ def from_context(ctx: Mapping[str, Any], *, base_dir: Path) -> InfraConfig:
         admin_origin_verify_secret_version=admin_secret_version,
         bridge_image_digest=image_digest,
         agentcore_single_az_ack=_bool(ctx, "agentcoreSingleAzAck", False),
+        manage_apigw_account_role=_opt_bool(ctx, "manageApiGatewayAccountRole"),
         availability_zones=_availability_zones(ctx, region),
         slot_mode_ceiling=_choice(ctx, "slotModeCeiling", SLOT_MODES, DEFAULT_SLOT_MODE_CEILING),
         speech_log=_choice(ctx, "speechLog", SPEECH_LOG_MODES, DEFAULT_SPEECH_LOG),

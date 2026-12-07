@@ -854,7 +854,7 @@ Before the first deploy, set up the Twilio account (the AI/ML Features Addendum,
 
 The order matters because the bridge calls Twilio at start-up, while the webhooks need URLs that exist only after the deploy:
 
-1. Preflight checks (read-only: `infra/scripts/preflight.py`, run from `infra/`) and code quality checks.
+1. Preflight checks (read-only AWS calls: `infra/scripts/preflight.py`, run from `infra/`; it caches its decisions in `infra/cdk.context.json`) and code quality checks.
 2. Deploy the data stack, write the two Twilio secrets, then `scripts/check_secrets.py` (the setup script reads the API key from Secrets Manager).
 3. Twilio setup, phase pre (`twilio_setup.py --phase pre`): Verify service, Memory store, Orchestrator configuration and the Context API's restricted key (TaskRouter queues and workflow only with `--with-flex`). Seed the policy, catalog and demo customers.
 4. Deploy the remaining stacks in three `--exclusively` commands (the file `twilio.context.json` is named in `cdk.json`'s `twilioOutputs`), run `check_secrets.py` again, then the post-deploy check (S3, Access Analyzer) and `scripts/check_resolver.py`.

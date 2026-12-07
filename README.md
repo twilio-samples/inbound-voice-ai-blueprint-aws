@@ -230,7 +230,7 @@ Run these steps against the AWS and Twilio accounts you set up above. Details, c
    - **Command line only, never in a file.** `-c accountId=$(aws sts get-caller-identity --query Account --output text)` on every command, and `-c twilioPhoneNumber=+1...` on every deploy that includes `OwlBankBridge` (or the bridge's tasks fail at start-up).
    - **In `infra/cdk.json`.** `region`; `domainName` and `certificateArn` only for the custom-domain mode. Leave `modelIds`, `bridgeDesiredCount` and `wafManagedRuleMode` as shipped (`cdk.json` sets no `modelIds`; step 3 says when to add it).
    - **If your organization's SCP (service control policy) denies `s3:PutBucketPublicAccessBlock`**, also pass `-c s3PublicAccessBlockMode=account` on every deploy (leaving it out fails the Bridge stack and rolls it back), and add one flag to the bootstrap (step 5). You are in that case when the bootstrap fails with AccessDenied on `PutBucketPublicAccessBlock`.
-3. **Preflight (read-only).** Replace `<profile>` with your AWS CLI profile and `<ceiling>` with the `slotModeCeiling` you will deploy: `assisted` by default (the choice of `deterministic` is explained below):
+3. **Preflight (read-only AWS calls).** Replace `<profile>` with your AWS CLI profile and `<ceiling>` with the `slotModeCeiling` you will deploy: `assisted` by default (the choice of `deterministic` is explained below):
 
     ```bash
     (cd infra && uv run python scripts/preflight.py --profile <profile> --stage dev --slot-mode-ceiling <ceiling>)
@@ -326,7 +326,7 @@ Run these steps against the AWS and Twilio accounts you set up above. Details, c
     ```
 
     The demo customer's ZIP is 94105 unless you pass your own with `--developer-factor zip=...`; it is hashed at seed time and never printed. A plain seed writes the fixtures only if they are absent, so a `--developer-factor` you add later needs `--reseed` as well.
-10. **Deploy the remaining stacks, in three commands.** Order matters because Compute depends on Bridge, Api on Compute, and Admin on Api. **The Api stack replaces the account's per-Region API Gateway CloudWatch logging role, and `destroy` removes it: do not deploy in an account whose other APIs rely on that role.** Put the flags in an array once (a plain variable would reach the CDK as a single argument and the context would be lost) and run all three commands from `infra/` in the same shell. Replace `<twilio-number>` with the Twilio number you bought (E.164, the same one you pass to `twilio_setup.py --phone-number`) and `<admin-email>` with the address of the console's first user:
+10. **Deploy the remaining stacks, in three commands.** Order matters because Compute depends on Bridge, Api on Compute, and Admin on Api. Preflight decides whether the Api stack manages the account's API Gateway logging role (step 3 prints the decision); it never replaces a role that is not OwlBank's, and `destroy` keeps the role. Put the flags in an array once (a plain variable would reach the CDK as a single argument and the context would be lost) and run all three commands from `infra/` in the same shell. Replace `<twilio-number>` with the Twilio number you bought (E.164, the same one you pass to `twilio_setup.py --phone-number`) and `<admin-email>` with the address of the console's first user:
 
     ```bash
     export CDK_DOCKER=finch
@@ -371,7 +371,7 @@ Run these steps against the AWS and Twilio accounts you set up above. Details, c
        npx aws-cdk@2 deploy OwlBankCompute OwlBankApi OwlBankAdmin --exclusively "${flags[@]}" --outputs-file cdk-outputs-3.json
        ```
 
-    **The approval prompt** is `Do you wish to deploy these changes? (y/n)`. It can scroll away behind the image build output, which makes the command look hung: search the terminal for `(y/n)`. In each table check that no principal is `*`, that no security group opens a sensitive port to `0.0.0.0/0` (an `Everyone (IPv4)` rule for outbound HTTPS 443 on the bridge tasks is expected), and that new roles are limited to their own resources. Expected: the Data update adds a recap-writer statement to the token key policy (limited to the call's encryption context); Agent adds the AgentCore gateway role; Network a flow-log role; Bridge the security groups (the ALB takes port 80 only from the CloudFront origin-facing prefix list); Api an account-level API Gateway logging role; Admin two logging-only helper roles.
+    **The approval prompt** is `Do you wish to deploy these changes? (y/n)`. It can scroll away behind the image build output, which makes the command look hung: search the terminal for `(y/n)`. In each table check that no principal is `*`, that no security group opens a sensitive port to `0.0.0.0/0` (an `Everyone (IPv4)` rule for outbound HTTPS 443 on the bridge tasks is expected), and that new roles are limited to their own resources. Expected: the Data update adds a recap-writer statement to the token key policy (limited to the call's encryption context); Agent adds the AgentCore gateway role; Network a flow-log role; Bridge the security groups (the ALB takes port 80 only from the CloudFront origin-facing prefix list); Api an account-level API Gateway logging role, only when the stack manages it (it is a role someone else set up otherwise, and the stack leaves it alone); Admin two logging-only helper roles.
 
     Each `--outputs-file` replaces its file, so merge the three into the one the scripts read. Run this from `infra/` (the first file keeps step 5's output), then `cd ..` to return to the repository root:
 
@@ -449,7 +449,7 @@ Then sign in to the admin console (`ConsoleUrl`). The first-deploy checks that o
     (cd infra && npx aws-cdk@2 destroy OwlBankAdmin "${flags[@]}")
     ```
 
-    Destroying the Api stack also removes the account's per-Region API Gateway CloudWatch logging role that it replaced at deploy; other APIs in the account that relied on it lose their logging.
+    Destroying the Api stack keeps the account's API Gateway logging role (see the retained resources below).
 3. **AgentCore in VPC mode.** Deleting the Runtime can time out, and a retry can then fail on its security group until AgentCore releases its network interfaces, which has taken up to about 1.5 hours. Wait, then run the destroy command again ([infra/README.md](infra/README.md), AgentCore hazards).
 4. **Once every stack is gone, delete what they leave behind.** These resources are retained on stack delete in every stage, so remove them yourself if you don't need them:
    - the DynamoDB tables (the core tables are named `OwlBankData-*Table*`, generated by CloudFormation; of the retained tables only `owlbank-<stage>-modelstats` has a fixed name, and the admin console's `owlbank-<stage>-admin-audit` is retained only at `stage=prod`);
@@ -458,6 +458,7 @@ Then sign in to the admin console (`ConsoleUrl`). The first-deploy checks that o
    - the `CDKToolkit` bootstrap stack, its assets bucket and its ECR repository for the bridge images, if nothing else in the account and Region uses the bootstrap;
    - the local files `infra/cdk-outputs*.json` and `infra/twilio.context.json`;
    - on Fargate hosting, the ALB access-log bucket. Its name is generated, so find it by the `aws:cloudformation:stack-name` tag `OwlBankBridge`, then empty and delete it;
+   - the API Gateway logging role and the account's CloudWatch role setting, if the Api stack managed them (`OwlBankApi-ApiCloudWatchRole...`). Both stay so that other APIs in the Region keep logging; delete the role only when no other API in the Region logs through it;
    - the two KMS keys, `alias/owlbank-data` and `alias/owlbank-token-sealing`. Schedule their deletion last, after the tables, secrets and repository they encrypt are gone. Deletion has a waiting period of 7 to 30 days, and the data is unrecoverable afterwards.
 5. **Remove the Twilio side** in the Console. None of it is in the CDK app: the Verify service, the Memory Store, the Conversation Configuration, the API keys (yours and the restricted Context API key that `twilio_setup.py` created), and, if you added Flex, the TaskRouter queues and workflow and the Flex plugin release. Cancel Flex if you enabled it only for this test. Then rotate the Auth Token. The webhook Basic password needs no step of its own: once the number points elsewhere (step 1 above) and the secrets are deleted, it protects nothing.
 

@@ -65,6 +65,8 @@ CONTEXT_KEYS: tuple[str, ...] = (
     "basicAuthUser",
     # Human-leg conversation.
     "humanLegConversation", "contextApiRestrictedKey",
+    # Whether OwlBankApi manages the account's API Gateway logging role.
+    "manageApiGatewayAccountRole",
 )
 
 
@@ -142,8 +144,9 @@ def build_app(context: Mapping[str, Any] | None = None, *, outdir: str | None = 
         if network is not None:
             keep_network_exports(network, custom_domain=cfg.custom_domain_mode)
     if cfg.admin_console:
-        # Optional; nothing in the call path depends on it. It follows Api only
-        # for deploy order (Api sets the account-level API Gateway CloudWatch role its stage needs).
+        # Optional; nothing in the call path depends on it. It follows Api only for deploy order:
+        # its stage logs through the account-level API Gateway CloudWatch role, which Api sets when
+        # it manages that role (otherwise the account's existing role is used).
         admin = AdminStack(app, f"{PREFIX}Admin", cfg=cfg, key=data.key, tables=data.tables, env=env)
         admin.add_stack_dependency(api)
         stacks["admin"] = admin
