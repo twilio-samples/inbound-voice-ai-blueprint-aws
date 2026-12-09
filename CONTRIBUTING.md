@@ -7,7 +7,7 @@ All third party contributors acknowledge that any contributions they provide wil
 This is a sample. It shows one way to build a voice AI agent with Twilio and AWS; it isn't a supported product. We welcome issues and pull requests that fix bugs, correct the docs or make the sample clearer.
 
 - **Report a problem.** Open a GitHub issue with what you ran, what you expected and what happened. Leave out phone numbers, credentials and call recordings.
-- **Report a security issue.** Don't open a public issue: follow [SECURITY.md](SECURITY.md).
+- **Report a security issue.** Don't open a public issue: report it through Twilio's Vulnerability Disclosure Program, as described in [SECURITY.md](SECURITY.md).
 - **Propose a change.** For anything larger than a small fix, open an issue first so we can agree on the approach. Then send a pull request against `main`.
 
 ## Before you open a pull request
