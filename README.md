@@ -303,4 +303,6 @@ The production guide lists what to settle before using the solution beyond a dem
 
 ## License
 
-The solution is released under the MIT license: see [LICENSE](LICENSE). The admin console's fonts carry their own license notes. For the security status and how to report a problem, see [SECURITY.md](SECURITY.md). 
+The solution is released under the MIT license: see [LICENSE](LICENSE). For the security status and how to report a problem, see [SECURITY.md](SECURITY.md). To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md); everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+**Third-party assets.** The admin console bundles the [Inter](https://github.com/rsms/inter) typeface (v4.1, Latin subset), licensed under the SIL Open Font License 1.1: see [src/admin_console/fonts/OFL.txt](src/admin_console/fonts/OFL.txt) and its provenance in [src/admin_console/fonts/README.md](src/admin_console/fonts/README.md). Other dependencies are installed by package managers from the lockfiles and are not included in this repository.

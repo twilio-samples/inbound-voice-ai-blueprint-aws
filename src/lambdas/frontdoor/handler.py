@@ -1,3 +1,5 @@
+# Copyright 2026 Twilio Inc.
+# SPDX-License-Identifier: MIT
 """Lambda entry point for the front door (API Gateway REST proxy integration).
 
 Outside Lambda, importing this module creates no AWS clients and reads no secrets: the wiring
