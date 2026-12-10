@@ -540,3 +540,26 @@ def test_the_otp_flow_is_untouched_by_a_correction_follow_up() -> None:
     h.handoff(call, {"reason": "step-up", "tool": "make_payment"})
     root = h.factor(call, OTP)
     assert h.state(call).level == 3 and relay(root) is not None
+
+
+# ------------------------------------------- a non-sensitive phone correction and a value with no read-back
+
+
+def _phone_factor_harness(*outs: ResolverOutput) -> Harness:
+    """The ZIP factor declared as a non-sensitive ``phone`` slot (a ``digits`` subclass), so a
+    held phone-type value can be corrected while the SSN is asked."""
+    raw = json.loads(json.dumps(SEED))
+    raw["factors"]["zip"].update(slotType="phone", constraints={"length": 10})
+    h = build(resolver=FakeResolver(list(outs)), config_kw={})
+    h.app.d.policy = Policy.from_dict(raw)
+    return h
+
+
+def test_a_non_sensitive_phone_correction_is_acknowledged_digit_by_digit() -> None:
+    h = _phone_factor_harness(ResolverOutput(kind="correction", slot="zip", value="2025550145"))
+    call = sid(330)
+    _untrusted_zip_then_ssn(h, call, wrong_zip="2025550123")
+    root = speak(h, call, "wait, my number is 2025550145")
+    want = "Okay, I've changed that to two, zero, two, five, five, five, zero, one, four, five."
+    assert says(root) == [want, SSN_PROMPT]
+    assert _held_zip(h, call) == "2025550145"

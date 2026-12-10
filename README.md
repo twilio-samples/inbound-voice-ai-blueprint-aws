@@ -20,7 +20,7 @@ The silence watch follows Conversation Relay's speaker events: it pauses while t
 
 ## Architecture in brief
 
-- A **deterministic front door** (`frontdoor` Lambda behind API Gateway REST and WAF) answers Twilio Voice webhooks. It handles language choice, ANI lookup, factor collection with `<Gather>` and a slot engine, verification through the `auth_service` Lambda, step-up, deterministic tools and escalation: a spoken briefing by default, or `<Enqueue>` to Flex when Flex is enabled. Answers are resolved by keypad first, then by parsing the spoken words (including digits inside a sentence), and only then by an LLM classifier that sees the words with every number redacted; the one-time code is sent in the background while the caller hears "Got it." (production guide, "How the IVR collects answers").
+- A **deterministic front door** (`frontdoor` Lambda behind API Gateway REST and WAF) answers Twilio Voice webhooks. It handles language choice, ANI lookup, factor collection with `<Gather>` and a slot engine, verification through the `auth_service` Lambda, step-up, deterministic tools and escalation: a spoken briefing by default, or `<Enqueue>` to Flex when Flex is enabled. Answers are resolved by keypad first, then by parsing the spoken words (including digits inside a sentence), and only then, in `assisted` and `generative` modes, by an LLM resolver that sees the caller's words for that turn unredacted and whose proposal code accepts only if the caller said it; the one-time code is sent in the background while the caller hears "Got it." (production guide, "How the IVR collects answers").
 - Once the caller is verified, the front door connects the call to **Conversation Relay**. Twilio streams the caller's speech as text over a WebSocket to the **TAC bridge** (Twilio Agent Connect; `src/tac_bridge`, FastAPI on ECS Fargate behind CloudFront with a VPC origin to an internal ALB (no domain), or a public HTTPS ALB (custom domain), with WAF in both), which runs Twilio Agent Connect v2.5.0 in Orchestrator mode. A second hosting option runs the same bridge in an AgentCore Runtime (`bridgeHosting=agentcore`). Fargate stays the default for security (WAF and the Twilio signature on the WebSocket), and `agentcore` is an opt-in, for example for cheaper low-volume testing (production guide, "Hosting options for the bridge"). While the agent or a tool works, the bridge speaks short scripted phrases from the catalog (latency masking), and it adds the bank's local date and time to the agent's prompt on every turn.
 - The bridge runs the **agent loop itself with Strands**, calling Claude on Bedrock directly, with the call's history in AgentCore Memory. Customer-data tools are inline tools: the loop pauses on each call and the bridge runs it against the `bank_tools` Lambda with the call token; level-0 tools (branch hours, FAQ) go through AgentCore Gateway to `level0_tools`. Handoff tools (`authenticate`, `escalate`, `end_call`) end the Conversation Relay session and return the call to the front door, which comes back to the agent afterwards.
 - State lives in DynamoDB tables (customers, tokens, calls, the segment log, policy, the prompt catalog and a few more), encrypted with a customer-managed KMS key. A `context_api` Lambda behind a Flex token authorizer serves the redacted call timeline to the Flex plugin; it is deployed with or without Flex, and serves data only with Flex (503 otherwise).
@@ -72,7 +72,7 @@ uv sync --all-groups
 (cd infra && uv sync)
 ```
 
-The first command installs the runtime dependencies plus the dev group (pytest, hypothesis, moto, httpx) and the bridge group (TAC, boto3>=1.43.99). The CDK app is a separate uv project, so it needs its own sync.
+The first command installs the runtime dependencies plus the dev group (pytest, pytest-xdist, hypothesis, moto, httpx) and the bridge group (TAC, boto3>=1.43.99). The CDK app is a separate uv project, so it needs its own sync.
 
 No AWS or Twilio credentials are needed for anything in this section or the next.
 
@@ -81,16 +81,17 @@ No AWS or Twilio credentials are needed for anything in this section or the next
 All tests in this section run offline (the `live/` suites and three pytest markers that call real services, `live_eval`, `prompt_suite` and `human_leg_contract`, are off by default; `pyproject.toml` defines the markers).
 
 ```bash
-uv run pytest tests -q
-uv run pytest tests/unit -q
-uv run pytest tests/property -q
-uv run pytest tests/component -q
-uv run pytest tests/e2e -q
+uv run pytest tests -q -n 6
+uv run pytest tests/unit -q -n 6
+uv run pytest tests/property -q -n 6
+uv run pytest tests/component -q -n 6
+uv run pytest tests/e2e -q -n 6
 (cd infra && uv run pytest -q)
 (cd infra && uv run python app.py)
+node --test 'src/admin_console/tests/*.test.js'
 ```
 
-The first command runs everything below except infra. Then, in order: unit tests; property-based tests (the design's correctness properties and the log scrubber); front door and bridge component tests; offline end-to-end journeys (the security suite and the log scan at DEBUG). In `infra/`, `pytest` covers synth, cdk-nag, policy assertions, schema parity and logging, and `app.py` only synthesizes, to `infra/cdk.out`.
+The first command runs everything below except infra and the admin console. `-n 6` (pytest-xdist) runs six workers: the full run takes about three minutes this way, against about eight serially. Six leaves the rest of the machine usable; `-n auto` uses every core and can starve other programs, including a VPN client, so don't use it and don't run two heavy sessions at once. Drop `-n 6` to run serially, which is simpler for a single test, `-x`, `--pdb` or print debugging. Then, in order: unit tests; property-based tests (the design's correctness properties and the log scrubber); front door and bridge component tests; offline end-to-end journeys (the security suite and the log scan at DEBUG). In `infra/`, `pytest` covers synth, cdk-nag, policy assertions, schema parity and logging, and `app.py` only synthesizes, to `infra/cdk.out`. The last command runs the admin console's tests (Node 22.18 or later; quote the glob). Before you finish a change, run the whole `tests/` suite, the `infra/` suite and the admin console tests.
 
 ## Code quality checks
 

@@ -53,8 +53,8 @@ CONTEXT_KEYS: tuple[str, ...] = (
     # AgentCore hosting; absent keys change no template.
     "bridgeHosting", "agentcoreNetworkMode", "agentcoreNetworkModeAck",
     "agentcoreIdleTimeoutSeconds", "agentcoreSessionQuota",
-    # Model-assisted slots.
-    "slotModeCeiling",
+    # Model-assisted slots; slotDebug (dev only) changes no template when absent.
+    "slotModeCeiling", "slotDebug",
     # Speech log of Gather turns.
     "speechLog", "speechLogRedaction",
     # Call observability; the defaults change no template.

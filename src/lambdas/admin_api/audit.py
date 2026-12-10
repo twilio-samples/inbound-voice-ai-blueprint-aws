@@ -3,7 +3,7 @@
 One item per change in the ``admin_audit`` table:
 
 * ``pk``: the changed item (``policy#tool#<name>``, ``policy#masking``, ``policy#slot#<name>``,
-  ``policy#slot_resolution``, ``policy#redaction``, ``catalog#<key>``, ``user#<username>``); ``sk``: ISO-8601 UTC time with microseconds, ``#`` and a random
+  ``policy#slot_resolution``, ``policy#use#<id>``, ``policy#redaction``, ``catalog#<key>``, ``user#<username>``); ``sk``: ISO-8601 UTC time with microseconds, ``#`` and a random
   suffix, so entries sort by time and never collide.
 * ``ts``, ``action`` (``update``, ``restore``, ``user_create``, ``user_update``,
   ``user_resend``, ``user_delete``), ``target`` (``{"kind", "id"}``), ``actor``
@@ -53,6 +53,10 @@ REDACTION_PK = "policy#redaction"
 
 def slot_pk(name: str) -> str:
     return f"policy#slot#{name}"
+
+
+def use_pk(use_id: str) -> str:
+    return f"policy#use#{use_id}"
 
 
 def prompt_pk(key: str) -> str:

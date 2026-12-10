@@ -1,0 +1,2106 @@
+{
+ "about": "\"Red\" finishes the card question early.",
+ "format": 1,
+ "id": "early.card_red",
+ "setup": {
+  "calls": true,
+  "config": {},
+  "default": null,
+  "flex": true,
+  "mode": "assisted",
+  "policy": {},
+  "resolver": []
+ },
+ "steps": [
+  {
+   "args": {
+    "ani": "+###########",
+    "trusted": true
+   },
+   "op": "incoming"
+  },
+  {
+   "args": {
+    "digit": ""
+   },
+   "op": "language"
+  },
+  {
+   "args": {
+    "digits": "#####"
+   },
+   "op": "keys"
+  },
+  {
+   "args": {
+    "args": {
+     "tool": "make_payment"
+    },
+    "data": {
+     "journal": "jr-#",
+     "reason": "step-up",
+     "tool": "make_payment"
+    },
+    "tool": "authenticate",
+    "tool_use_id": "tu_#"
+   },
+   "op": "handoff"
+  },
+  {
+   "args": {
+    "digits": "####"
+   },
+   "op": "keys"
+  },
+  {
+   "args": {
+    "digits": "######"
+   },
+   "op": "keys"
+  },
+  {
+   "args": {
+    "fields": {
+     "pending_result": null,
+     "pending_tool": null
+    }
+   },
+   "op": "mutate"
+  },
+  {
+   "args": {
+    "args": {
+     "amount": "##.##",
+     "from_account": "checking"
+    },
+    "data": {
+     "journal": "jr-#",
+     "reason": "confirm",
+     "tool": "make_payment"
+    },
+    "tool": "make_payment",
+    "tool_use_id": "tu_pay"
+   },
+   "op": "handoff"
+  },
+  {
+   "args": {
+    "seq": "#",
+    "text": "red"
+   },
+   "op": "partial"
+  },
+  {
+   "args": {
+    "digits": "#"
+   },
+   "op": "keys"
+  }
+ ],
+ "turns": [
+  {
+   "factor_answer": [],
+   "gathers": [
+    {
+     "action": "/prod/voice/language",
+     "actionOnEmptyResult": "true",
+     "input": "dtmf",
+     "method": "POST",
+     "numDigits": "1",
+     "timeout": "3"
+    }
+   ],
+   "next": "/prod/voice/language",
+   "relay": null,
+   "routes": [
+    "/voice/incoming"
+   ],
+   "slot_resolution": [],
+   "spoken": [
+    "Welcome to OwlBank. This call may be recorded and transcribed for quality and training.",
+    "Para español, oprima dos."
+   ],
+   "status": 200,
+   "step": {
+    "args": {
+     "ani": "+###########",
+     "trusted": true
+    },
+    "op": "incoming"
+   },
+   "store": {
+    "calls": {
+     "<call>": {
+      "added": {
+       "agent_owner": null,
+       "ai_sessions": 0,
+       "ani": "+12025550101",
+       "ani_trusted": true,
+       "attempts": {},
+       "call_sid": "<call>",
+       "candidate_ids": [
+        "C-1001"
+       ],
+       "escalation": null,
+       "expires_at": 1760086400,
+       "factors_verified": [],
+       "identity_source": "ani",
+       "interrupted_utterance": null,
+       "language": "en-US",
+       "last_spoken": null,
+       "level": 0,
+       "login_closed": false,
+       "otp_send": null,
+       "pending_result": null,
+       "pending_tool": null,
+       "prefetched": null,
+       "recap": null,
+       "relay_minted_at": null,
+       "sealed_sensitive": [],
+       "sealed_token": null,
+       "step_up_target": null,
+       "stir_verstat": "TN-Validation-Passed-A",
+       "verified_customer_id": null,
+       "welcome_offer": null,
+       "welcome_prepared": null,
+       "ws_nonce_hash": null
+      }
+     },
+     "<call>#session": {
+      "added": {
+       "call_sid": "<call>#session",
+       "collected": [],
+       "conversation_id": null,
+       "ended": false,
+       "ended_at": null,
+       "expires_at": 1760086400,
+       "flow": null,
+       "flow_seq": 0,
+       "keyed_tries": 0,
+       "lookup": "ok",
+       "relay_failures": 0,
+       "stepups": 0,
+       "stream_reconnects": 0,
+       "welcome_requested": false
+      }
+     }
+    },
+    "segments": {
+     "<call>|1": {
+      "added": {
+       "ani_match_counts": true,
+       "ani_present": true,
+       "ani_trusted": true,
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "seq": 1,
+       "stir_verstat": "TN-Validation-Passed-A",
+       "ts": 1760000000,
+       "type": "call_start"
+      }
+     },
+     "<call>|2": {
+      "added": {
+       "call_sid": "<call>",
+       "count": 1,
+       "expires_at": 1760086400,
+       "outcome": "match",
+       "seq": 2,
+       "ts": 1760000000,
+       "type": "lookup"
+      }
+     },
+     "<call>|3": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "Welcome to OwlBank. This call may be recorded and transcribed for quality and training.",
+       "seq": 3,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|4": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "Para español, oprima dos.",
+       "seq": 4,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     }
+    }
+   },
+   "turn": "early.card_red#00",
+   "verbs": [
+    {
+     "Gather": [
+      "Say",
+      "Say"
+     ]
+    },
+    "Redirect"
+   ]
+  },
+  {
+   "factor_answer": [],
+   "gathers": [
+    {
+     "action": "/prod/voice/factor?g=<g1>",
+     "actionOnEmptyResult": "true",
+     "finishOnKey": "#",
+     "input": "dtmf speech",
+     "language": "en-US",
+     "method": "POST",
+     "numDigits": "5",
+     "partialResultCallback": "/prod/voice/partial?g=<g1>",
+     "partialResultCallbackMethod": "POST",
+     "speechModel": "deepgram_nova-3",
+     "speechTimeout": "3",
+     "timeout": "3"
+    }
+   ],
+   "next": "/prod/voice/factor?g=<g1>",
+   "relay": null,
+   "routes": [
+    "/voice/language"
+   ],
+   "slot_resolution": [],
+   "spoken": [
+    "Please say or enter your five-digit ZIP code. If you can't, press pound."
+   ],
+   "status": 200,
+   "step": {
+    "args": {
+     "digit": ""
+    },
+    "op": "language"
+   },
+   "store": {
+    "calls": {
+     "<call>#session": {
+      "changed": {
+       "flow": {
+        "api_calls": 0,
+        "earlier_strikes": 0,
+        "factor": "zip",
+        "gather": {
+         "id": "MLTwknzaxhiSIEtP",
+         "started_ms": 1760000000000
+        },
+        "kind": "login",
+        "modes": {
+         "otp": {
+          "capped": null,
+          "ceiling": "assisted",
+          "configured": "assisted",
+          "effective": "assisted",
+          "source": "default"
+         },
+         "phone": {
+          "capped": null,
+          "ceiling": "assisted",
+          "configured": "assisted",
+          "effective": "assisted",
+          "source": "default"
+         },
+         "ssn4": {
+          "capped": null,
+          "ceiling": "assisted",
+          "configured": "assisted",
+          "effective": "assisted",
+          "source": "default"
+         },
+         "zip": {
+          "capped": null,
+          "ceiling": "assisted",
+          "configured": "assisted",
+          "effective": "assisted",
+          "source": "default"
+         }
+        },
+        "pending": null,
+        "reminders": 0,
+        "repeats": 0,
+        "seq": 1,
+        "spoken": [
+         {
+          "template": "<key>",
+          "text": "Please say or enter your five-digit ZIP code. If you can't, press pound."
+         }
+        ],
+        "target_level": 1,
+        "tool": null,
+        "tries": {
+         "zip": 0
+        }
+       },
+       "flow_seq": 1
+      }
+     }
+    },
+    "segments": {
+     "<call>|5": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "outcome": "en-US",
+       "prompt_key": "<key>",
+       "seq": 5,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|6": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "Please say or enter your five-digit ZIP code. If you can't, press pound.",
+       "seq": 6,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|7": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "factor": "zip",
+       "seq": 7,
+       "ts": 1760000000,
+       "type": "factor_asked"
+      }
+     }
+    }
+   },
+   "turn": "early.card_red#01",
+   "verbs": [
+    {
+     "Gather": [
+      "Say"
+     ]
+    }
+   ]
+  },
+  {
+   "factor_answer": [
+    {
+     "call_sid": "<call>",
+     "capped": null,
+     "ceiling": "assisted",
+     "configured_mode": "assisted",
+     "digit_count": 5,
+     "effective_mode": "assisted",
+     "event": "factor_answer",
+     "factor": "zip",
+     "flow": "login",
+     "gather_ms": 0,
+     "input_source": "dtmf",
+     "match": "exact",
+     "mode_source": "default",
+     "model": "not_called",
+     "result_kind": "value",
+     "source": "dtmf",
+     "speech_present": false,
+     "tries": 0
+    }
+   ],
+   "gathers": [],
+   "next": "/prod/voice/connect-action",
+   "relay": {
+    "conversationConfiguration": "conv_configuration_dddddddddddddddddddddddddd",
+    "dtmfDetection": "false",
+    "events": "speaker-events",
+    "interruptible": "speech",
+    "language": "en-US",
+    "parameters": {
+     "callSid": "<call>"
+    },
+    "speechModel": "nova-3-general",
+    "transcriptionLanguage": "en-US",
+    "transcriptionProvider": "Deepgram",
+    "ttsProvider": "ElevenLabs",
+    "url": "/ws?n=<minted2>",
+    "voice": "UgBBYS2sOqTuMpoF3BR0-v4_turbo",
+    "welcomeGreeting": "Hi Thomas. I am the OwlBank virtual agent. How can I help you today?"
+   },
+   "routes": [
+    "/voice/factor?g=<g1>"
+   ],
+   "slot_resolution": [
+    {
+     "answer": "none",
+     "asked": "none",
+     "call_sid": "<call>",
+     "capped": null,
+     "ceiling": "assisted",
+     "configured_mode": "assisted",
+     "correction": false,
+     "correction_of": null,
+     "effective_mode": "assisted",
+     "expires_at": 1760086400,
+     "flow": "login",
+     "match": "exact",
+     "mode_source": "default",
+     "model": "not_called",
+     "seq": 8,
+     "slot": "zip",
+     "source": "dtmf",
+     "tries": 0,
+     "ts": 1760000000,
+     "type": "slot_resolution",
+     "value": "94105"
+    }
+   ],
+   "spoken": [
+    "Hi Thomas. I am the OwlBank virtual agent. How can I help you today?"
+   ],
+   "status": 200,
+   "step": {
+    "args": {
+     "digits": "#####"
+    },
+    "op": "keys"
+   },
+   "store": {
+    "calls": {
+     "<call>": {
+      "changed": {
+       "factors_verified": [
+        "ani_match",
+        "zip"
+       ],
+       "last_spoken": {
+        "expires_at": 1760000600,
+        "sealed": "<sealed:sealed>"
+       },
+       "level": 1,
+       "sealed_token": "<sealed:sealed_token>",
+       "verified_customer_id": "C-1001",
+       "ws_nonce_hash": "<minted2:hash>"
+      }
+     },
+     "<call>#gather#<g1>": {
+      "added": {
+       "call_sid": "<call>#gather#<g1>",
+       "claimed_ms": 1760000000000,
+       "expires_at": 1760086400,
+       "owner": "final",
+       "sealed_twiml": [
+        "<sealed:sealed_twiml>"
+       ],
+       "state": "done"
+      }
+     },
+     "<call>#session": {
+      "changed": {
+       "collected": [
+        {
+         "at_api_call": 0,
+         "flow_seq": 1,
+         "name": "zip",
+         "slot_type": "digits",
+         "verified": true
+        }
+       ],
+       "flow": null
+      }
+     }
+    },
+    "segments": {
+     "<call>|10": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "Hi Thomas. I am the OwlBank virtual agent. How can I help you today?",
+       "seq": 10,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|11": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "level": 1,
+       "outcome": "connect",
+       "seq": 11,
+       "to": "ai",
+       "ts": 1760000000,
+       "type": "handoff"
+      }
+     },
+     "<call>|8": {
+      "added": {
+       "answer": "none",
+       "asked": "none",
+       "call_sid": "<call>",
+       "capped": null,
+       "ceiling": "assisted",
+       "configured_mode": "assisted",
+       "correction": false,
+       "correction_of": null,
+       "effective_mode": "assisted",
+       "expires_at": 1760086400,
+       "flow": "login",
+       "match": "exact",
+       "mode_source": "default",
+       "model": "not_called",
+       "seq": 8,
+       "slot": "zip",
+       "source": "dtmf",
+       "tries": 0,
+       "ts": 1760000000,
+       "type": "slot_resolution",
+       "value": "94105"
+      }
+     },
+     "<call>|9": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "factors": [
+        "zip"
+       ],
+       "level": 1,
+       "outcome": "verified",
+       "seq": 9,
+       "ts": 1760000000,
+       "type": "verification"
+      }
+     }
+    },
+    "tokens": {
+     "<minted1:hash>": {
+      "added": {
+       "call_sid": "<call>",
+       "customer_id": "C-1001",
+       "expires_at": 1760001800,
+       "issued_at": 1760000000,
+       "level": 1,
+       "revoked": false,
+       "token_hash": "<minted1:hash>"
+      }
+     }
+    }
+   },
+   "turn": "early.card_red#02",
+   "verbs": [
+    {
+     "Connect": [
+      {
+       "ConversationRelay": [
+        "Parameter"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "factor_answer": [],
+   "gathers": [
+    {
+     "action": "/prod/voice/factor?g=<g2>",
+     "actionOnEmptyResult": "true",
+     "finishOnKey": "#",
+     "input": "dtmf speech",
+     "language": "en-US",
+     "method": "POST",
+     "numDigits": "4",
+     "partialResultCallback": "/prod/voice/partial?g=<g2>",
+     "partialResultCallbackMethod": "POST",
+     "speechModel": "deepgram_nova-3",
+     "speechTimeout": "3",
+     "timeout": "3"
+    }
+   ],
+   "next": "/prod/voice/factor?g=<g2>",
+   "relay": null,
+   "routes": [
+    "/voice/connect-action"
+   ],
+   "slot_resolution": [],
+   "spoken": [
+    "I can help you make that payment. First I need to ask you a few more questions to verify your identity.",
+    "Please say or enter the last four digits of your Social Security number. If you can't, press pound."
+   ],
+   "status": 200,
+   "step": {
+    "args": {
+     "args": {
+      "tool": "make_payment"
+     },
+     "data": {
+      "journal": "jr-#",
+      "reason": "step-up",
+      "tool": "make_payment"
+     },
+     "tool": "authenticate",
+     "tool_use_id": "tu_#"
+    },
+    "op": "handoff"
+   },
+   "store": {
+    "calls": {
+     "<call>": {
+      "changed": {
+       "pending_tool": {
+        "args": {
+         "tool": "make_payment"
+        },
+        "name": "authenticate",
+        "tool_use_id": "tu_1"
+       },
+       "step_up_target": "make_payment"
+      }
+     },
+     "<call>#session": {
+      "changed": {
+       "flow": {
+        "api_calls": 0,
+        "earlier_strikes": 0,
+        "factor": "ssn4",
+        "gather": {
+         "id": "YcMzNBzbvUoYUMUD",
+         "started_ms": 1760000000000
+        },
+        "kind": "stepup",
+        "modes": {
+         "otp": {
+          "capped": null,
+          "ceiling": "assisted",
+          "configured": "assisted",
+          "effective": "assisted",
+          "source": "default"
+         },
+         "ssn4": {
+          "capped": null,
+          "ceiling": "assisted",
+          "configured": "assisted",
+          "effective": "assisted",
+          "source": "default"
+         },
+         "zip": {
+          "capped": null,
+          "ceiling": "assisted",
+          "configured": "assisted",
+          "effective": "assisted",
+          "source": "default"
+         }
+        },
+        "pending": null,
+        "reminders": 0,
+        "repeats": 0,
+        "seq": 2,
+        "spoken": [
+         {
+          "template": "<key>",
+          "text": "I can help you make that payment. First I need to ask you a few more questions to verify your identity."
+         },
+         {
+          "template": "<key>",
+          "text": "Please say or enter the last four digits of your Social Security number. If you can't, press pound."
+         }
+        ],
+        "target_level": 3,
+        "tool": "make_payment",
+        "tries": {
+         "ssn4": 0
+        }
+       },
+       "flow_seq": 2,
+       "stepups": 1
+      }
+     }
+    },
+    "segments": {
+     "<call>|12": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "for_tool": "make_payment",
+       "seq": 12,
+       "target_level": 3,
+       "tool": "authenticate",
+       "ts": 1760000000,
+       "type": "tool_call"
+      }
+     },
+     "<call>|13": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "I can help you make that payment. First I need to ask you a few more questions to verify your identity.",
+       "seq": 13,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|14": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "Please say or enter the last four digits of your Social Security number. If you can't, press pound.",
+       "seq": 14,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|15": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "factor": "ssn4",
+       "seq": 15,
+       "ts": 1760000000,
+       "type": "factor_asked"
+      }
+     }
+    }
+   },
+   "turn": "early.card_red#03",
+   "verbs": [
+    {
+     "Gather": [
+      "Say",
+      "Say"
+     ]
+    }
+   ]
+  },
+  {
+   "factor_answer": [
+    {
+     "call_sid": "<call>",
+     "capped": null,
+     "ceiling": "assisted",
+     "configured_mode": "assisted",
+     "digit_count": 4,
+     "effective_mode": "assisted",
+     "event": "factor_answer",
+     "factor": "ssn4",
+     "flow": "stepup",
+     "gather_ms": 0,
+     "input_source": "dtmf",
+     "match": "exact",
+     "mode_source": "default",
+     "model": "not_called",
+     "result_kind": "value",
+     "source": "dtmf",
+     "speech_present": false,
+     "tries": 0
+    }
+   ],
+   "gathers": [
+    {
+     "action": "/prod/voice/factor?g=<g3>",
+     "actionOnEmptyResult": "true",
+     "finishOnKey": "#",
+     "input": "dtmf speech",
+     "language": "en-US",
+     "method": "POST",
+     "numDigits": "6",
+     "partialResultCallback": "/prod/voice/partial?g=<g3>",
+     "partialResultCallbackMethod": "POST",
+     "speechModel": "deepgram_nova-3",
+     "speechTimeout": "3",
+     "timeout": "3"
+    }
+   ],
+   "next": "/prod/voice/factor?g=<g3>",
+   "relay": null,
+   "routes": [
+    "/voice/factor?g=<g2>",
+    "/voice/factor"
+   ],
+   "slot_resolution": [
+    {
+     "answer": "none",
+     "asked": "none",
+     "call_sid": "<call>",
+     "capped": null,
+     "ceiling": "assisted",
+     "configured_mode": "assisted",
+     "correction": false,
+     "correction_of": null,
+     "effective_mode": "assisted",
+     "expires_at": 1760086400,
+     "flow": "stepup",
+     "match": "exact",
+     "mode_source": "default",
+     "model": "not_called",
+     "seq": 16,
+     "slot": "ssn4",
+     "source": "dtmf",
+     "tries": 0,
+     "ts": 1760000000,
+     "type": "slot_resolution"
+    }
+   ],
+   "spoken": [
+    "Got it.",
+    "We just sent a six-digit code to your phone by text message. Please say or enter it now, or press pound if you didn't get it."
+   ],
+   "status": 200,
+   "step": {
+    "args": {
+     "digits": "####"
+    },
+    "op": "keys"
+   },
+   "store": {
+    "calls": {
+     "<call>": {
+      "changed": {
+       "factors_verified": [
+        "ani_match",
+        "zip",
+        "ssn4"
+       ],
+       "level": 2,
+       "sealed_sensitive": [
+        "<sealed:ssn4>"
+       ],
+       "sealed_token": "<sealed:sealed_token>"
+      }
+     },
+     "<call>#gather#<g2>": {
+      "added": {
+       "call_sid": "<call>#gather#<g2>",
+       "claimed_ms": 1760000000000,
+       "expires_at": 1760086400,
+       "owner": "final",
+       "sealed_twiml": [
+        "<sealed:sealed_twiml>"
+       ],
+       "state": "done"
+      }
+     },
+     "<call>#session": {
+      "changed": {
+       "collected": [
+        {
+         "at_api_call": 0,
+         "flow_seq": 1,
+         "name": "zip",
+         "slot_type": "digits",
+         "verified": true
+        },
+        {
+         "at_api_call": 0,
+         "flow_seq": 2,
+         "name": "ssn4",
+         "slot_type": "digits",
+         "verified": true
+        }
+       ],
+       "flow": {
+        "api_calls": 2,
+        "factor": "otp",
+        "gather": {
+         "id": "JpZotWceBOULSuJv"
+        },
+        "spoken": [
+         {
+          "template": "<key>",
+          "text": "I can help you make that payment. First I need to ask you a few more questions to verify your identity."
+         },
+         {
+          "template": "<key>",
+          "text": "Please say or enter the last four digits of your Social Security number. If you can't, press pound."
+         },
+         {
+          "template": "<key>",
+          "text": "Got it."
+         },
+         {
+          "template": "<key>",
+          "text": "We just sent a six-digit code to your phone by text message. Please say or enter it now, or press pound if you didn't get it."
+         }
+        ],
+        "tries": {
+         "otp": 0
+        }
+       }
+      }
+     },
+     "ratelimit#call#<call>#otpsend#1": {
+      "added": {
+       "call_sid": "ratelimit#call#<call>#otpsend#1",
+       "claimed_at": 1760000000,
+       "expires_at": 1760086400,
+       "kind": "rate_limit_slot"
+      }
+     }
+    },
+    "segments": {
+     "<call>|16": {
+      "added": {
+       "answer": "none",
+       "asked": "none",
+       "call_sid": "<call>",
+       "capped": null,
+       "ceiling": "assisted",
+       "configured_mode": "assisted",
+       "correction": false,
+       "correction_of": null,
+       "effective_mode": "assisted",
+       "expires_at": 1760086400,
+       "flow": "stepup",
+       "match": "exact",
+       "mode_source": "default",
+       "model": "not_called",
+       "seq": 16,
+       "slot": "ssn4",
+       "source": "dtmf",
+       "tries": 0,
+       "ts": 1760000000,
+       "type": "slot_resolution"
+      }
+     },
+     "<call>|17": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "factors": [
+        "ssn4"
+       ],
+       "level": 2,
+       "outcome": "verified",
+       "seq": 17,
+       "ts": 1760000000,
+       "type": "verification"
+      }
+     },
+     "<call>|18": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "Got it.",
+       "seq": 18,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|19": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "We just sent a six-digit code to your phone by text message. Please say or enter it now, or press pound if you didn't get it.",
+       "seq": 19,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|20": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "factor": "otp",
+       "seq": 20,
+       "ts": 1760000000,
+       "type": "factor_asked"
+      }
+     }
+    },
+    "tokens": {
+     "<minted1:hash>": {
+      "changed": {
+       "revoked": true
+      }
+     },
+     "<minted3:hash>": {
+      "added": {
+       "call_sid": "<call>",
+       "customer_id": "C-1001",
+       "expires_at": 1760001800,
+       "issued_at": 1760000000,
+       "level": 2,
+       "revoked": false,
+       "token_hash": "<minted3:hash>"
+      }
+     }
+    }
+   },
+   "turn": "early.card_red#04",
+   "verbs": [
+    "Say",
+    {
+     "Gather": [
+      "Say"
+     ]
+    }
+   ]
+  },
+  {
+   "factor_answer": [
+    {
+     "call_sid": "<call>",
+     "capped": null,
+     "ceiling": "assisted",
+     "configured_mode": "assisted",
+     "digit_count": 6,
+     "effective_mode": "assisted",
+     "event": "factor_answer",
+     "factor": "otp",
+     "flow": "stepup",
+     "gather_ms": 0,
+     "input_source": "dtmf",
+     "match": "exact",
+     "mode_source": "default",
+     "model": "not_called",
+     "result_kind": "value",
+     "source": "dtmf",
+     "speech_present": false,
+     "tries": 0
+    }
+   ],
+   "gathers": [],
+   "next": "/prod/voice/connect-action",
+   "relay": {
+    "conversationConfiguration": "conv_configuration_dddddddddddddddddddddddddd",
+    "dtmfDetection": "false",
+    "events": "speaker-events",
+    "interruptible": "speech",
+    "language": "en-US",
+    "parameters": {
+     "callSid": "<call>"
+    },
+    "speechModel": "nova-3-general",
+    "transcriptionLanguage": "en-US",
+    "transcriptionProvider": "Deepgram",
+    "ttsProvider": "ElevenLabs",
+    "url": "/ws?n=<minted5>",
+    "voice": "UgBBYS2sOqTuMpoF3BR0-v4_turbo",
+    "welcomeGreeting": "Thanks, you're verified."
+   },
+   "routes": [
+    "/voice/factor?g=<g3>"
+   ],
+   "slot_resolution": [
+    {
+     "answer": "none",
+     "asked": "none",
+     "call_sid": "<call>",
+     "capped": null,
+     "ceiling": "assisted",
+     "configured_mode": "assisted",
+     "correction": false,
+     "correction_of": null,
+     "effective_mode": "assisted",
+     "expires_at": 1760086400,
+     "flow": "stepup",
+     "match": "exact",
+     "mode_source": "default",
+     "model": "not_called",
+     "seq": 21,
+     "slot": "otp",
+     "source": "dtmf",
+     "tries": 0,
+     "ts": 1760000000,
+     "type": "slot_resolution"
+    }
+   ],
+   "spoken": [
+    "Thanks, you're verified."
+   ],
+   "status": 200,
+   "step": {
+    "args": {
+     "digits": "######"
+    },
+    "op": "keys"
+   },
+   "store": {
+    "calls": {
+     "<call>": {
+      "changed": {
+       "factors_verified": [
+        "ani_match",
+        "zip",
+        "ssn4",
+        "otp"
+       ],
+       "last_spoken": {
+        "sealed": "<sealed:sealed>"
+       },
+       "level": 3,
+       "pending_result": {
+        "data": {
+         "level": 3
+        },
+        "forTool": "make_payment",
+        "next": "retry_original_tool",
+        "spoken": [
+         {
+          "template": "<key>",
+          "text": "I can help you make that payment. First I need to ask you a few more questions to verify your identity."
+         },
+         {
+          "template": "<key>",
+          "text": "Please say or enter the last four digits of your Social Security number. If you can't, press pound."
+         },
+         {
+          "template": "<key>",
+          "text": "Got it."
+         },
+         {
+          "template": "<key>",
+          "text": "We just sent a six-digit code to your phone by text message. Please say or enter it now, or press pound if you didn't get it."
+         },
+         {
+          "template": "<key>",
+          "text": "Thanks, you're verified."
+         }
+        ],
+        "status": "verified",
+        "tool": "authenticate"
+       },
+       "sealed_sensitive": [
+        "<sealed:ssn4>",
+        "<sealed:otp>"
+       ],
+       "sealed_token": "<sealed:sealed_token>",
+       "ws_nonce_hash": "<minted5:hash>"
+      }
+     },
+     "<call>#gather#<g3>": {
+      "added": {
+       "call_sid": "<call>#gather#<g3>",
+       "claimed_ms": 1760000000000,
+       "expires_at": 1760086400,
+       "owner": "final",
+       "sealed_twiml": [
+        "<sealed:sealed_twiml>"
+       ],
+       "state": "done"
+      }
+     },
+     "<call>#session": {
+      "changed": {
+       "collected": [
+        {
+         "at_api_call": 0,
+         "flow_seq": 1,
+         "name": "zip",
+         "slot_type": "digits",
+         "verified": true
+        },
+        {
+         "at_api_call": 0,
+         "flow_seq": 2,
+         "name": "ssn4",
+         "slot_type": "digits",
+         "verified": true
+        },
+        {
+         "at_api_call": 2,
+         "flow_seq": 2,
+         "name": "otp",
+         "slot_type": "digits",
+         "verified": true
+        }
+       ],
+       "flow": null
+      }
+     }
+    },
+    "segments": {
+     "<call>|21": {
+      "added": {
+       "answer": "none",
+       "asked": "none",
+       "call_sid": "<call>",
+       "capped": null,
+       "ceiling": "assisted",
+       "configured_mode": "assisted",
+       "correction": false,
+       "correction_of": null,
+       "effective_mode": "assisted",
+       "expires_at": 1760086400,
+       "flow": "stepup",
+       "match": "exact",
+       "mode_source": "default",
+       "model": "not_called",
+       "seq": 21,
+       "slot": "otp",
+       "source": "dtmf",
+       "tries": 0,
+       "ts": 1760000000,
+       "type": "slot_resolution"
+      }
+     },
+     "<call>|22": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "factors": [
+        "otp"
+       ],
+       "level": 3,
+       "outcome": "verified",
+       "seq": 22,
+       "ts": 1760000000,
+       "type": "verification"
+      }
+     },
+     "<call>|23": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "level": 3,
+       "outcome": "verified",
+       "seq": 23,
+       "tool": "authenticate",
+       "ts": 1760000000,
+       "type": "tool_result"
+      }
+     },
+     "<call>|24": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "Thanks, you're verified.",
+       "seq": 24,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|25": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "level": 3,
+       "outcome": "verified",
+       "seq": 25,
+       "to": "ai",
+       "ts": 1760000000,
+       "type": "handoff"
+      }
+     }
+    },
+    "tokens": {
+     "<minted3:hash>": {
+      "changed": {
+       "revoked": true
+      }
+     },
+     "<minted4:hash>": {
+      "added": {
+       "call_sid": "<call>",
+       "customer_id": "C-1001",
+       "expires_at": 1760001800,
+       "issued_at": 1760000000,
+       "level": 3,
+       "revoked": false,
+       "token_hash": "<minted4:hash>"
+      }
+     }
+    }
+   },
+   "turn": "early.card_red#05",
+   "verbs": [
+    {
+     "Connect": [
+      {
+       "ConversationRelay": [
+        "Parameter"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "factor_answer": [],
+   "gathers": [
+    {
+     "action": "/prod/voice/factor?g=<g4>",
+     "actionOnEmptyResult": "true",
+     "finishOnKey": "#",
+     "hints": "OwlBank Red Card, red, OwlBank Purple Card, purple, OwlBank Rewards Card, rewards",
+     "input": "dtmf speech",
+     "language": "en-US",
+     "method": "POST",
+     "partialResultCallback": "/prod/voice/partial?g=<g4>",
+     "partialResultCallbackMethod": "POST",
+     "speechModel": "deepgram_nova-3",
+     "speechTimeout": "3",
+     "timeout": "3"
+    }
+   ],
+   "next": "/prod/voice/factor?g=<g4>",
+   "relay": null,
+   "routes": [
+    "/voice/connect-action"
+   ],
+   "slot_resolution": [],
+   "spoken": [
+    "Which card would you like to pay: your OwlBank Red Card or your OwlBank Purple Card?"
+   ],
+   "status": 200,
+   "step": {
+    "args": {
+     "args": {
+      "amount": "##.##",
+      "from_account": "checking"
+     },
+     "data": {
+      "journal": "jr-#",
+      "reason": "confirm",
+      "tool": "make_payment"
+     },
+     "tool": "make_payment",
+     "tool_use_id": "tu_pay"
+    },
+    "op": "handoff"
+   },
+   "store": {
+    "calls": {
+     "<call>": {
+      "changed": {
+       "pending_tool": {
+        "args": {
+         "amount": "25.00",
+         "from_account": "checking"
+        },
+        "name": "make_payment",
+        "tool_use_id": "tu_pay"
+       }
+      }
+     },
+     "<call>#session": {
+      "changed": {
+       "flow": {
+        "api_calls": 0,
+        "cards": [
+         "red",
+         "purple"
+        ],
+        "earlier_strikes": 0,
+        "factor": "card",
+        "gather": {
+         "id": "QwDwLUcmZczgMXAt",
+         "started_ms": 1760000000000
+        },
+        "kind": "confirm",
+        "listed": {
+         "slot": "card",
+         "values": [
+          "red",
+          "purple"
+         ]
+        },
+        "modes": {
+         "card": {
+          "capped": null,
+          "ceiling": "assisted",
+          "configured": "assisted",
+          "effective": "assisted",
+          "source": "default"
+         },
+         "yes_no": {
+          "capped": null,
+          "ceiling": "assisted",
+          "configured": "assisted",
+          "effective": "assisted",
+          "source": "default"
+         }
+        },
+        "pending": null,
+        "repeats": 0,
+        "seq": 3,
+        "spoken": [
+         {
+          "template": "<key>",
+          "text": "Which card would you like to pay: your OwlBank Red Card or your OwlBank Purple Card?"
+         }
+        ],
+        "tool": "make_payment",
+        "tries": {}
+       },
+       "flow_seq": 3
+      }
+     }
+    },
+    "segments": {
+     "<call>|26": {
+      "added": {
+       "call_sid": "<call>",
+       "confirm": "deterministic",
+       "expires_at": 1760086400,
+       "seq": 26,
+       "tool": "make_payment",
+       "ts": 1760000000,
+       "type": "tool_call"
+      }
+     },
+     "<call>|27": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "factor": "card",
+       "seq": 27,
+       "ts": 1760000000,
+       "type": "factor_asked"
+      }
+     },
+     "<call>|28": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "Which card would you like to pay: your OwlBank Red Card or your OwlBank Purple Card?",
+       "seq": 28,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     }
+    }
+   },
+   "turn": "early.card_red#07",
+   "verbs": [
+    {
+     "Gather": [
+      "Say"
+     ]
+    }
+   ]
+  },
+  {
+   "factor_answer": [
+    {
+     "call_sid": "<call>",
+     "capped": null,
+     "ceiling": "assisted",
+     "configured_mode": "assisted",
+     "digit_count": 0,
+     "effective_mode": "assisted",
+     "event": "factor_answer",
+     "factor": "card",
+     "flow": "confirm",
+     "input_source": "speech",
+     "match": "exact",
+     "mode_source": "default",
+     "model": "not_called",
+     "result_kind": "value",
+     "source": "early",
+     "speech_present": false,
+     "tries": 0,
+     "value": "red"
+    }
+   ],
+   "gathers": [
+    {
+     "action": "/prod/voice/factor",
+     "actionOnEmptyResult": "true",
+     "finishOnKey": "#",
+     "input": "dtmf speech",
+     "language": "en-US",
+     "method": "POST",
+     "speechModel": "deepgram_nova-3",
+     "speechTimeout": "2",
+     "timeout": "3"
+    }
+   ],
+   "next": "/prod/voice/factor",
+   "relay": null,
+   "routes": [
+    "/voice/partial?g=<g4>",
+    "/voice/factor?early=<g4>"
+   ],
+   "slot_resolution": [
+    {
+     "answer": "none",
+     "asked": "none",
+     "call_sid": "<call>",
+     "capped": null,
+     "ceiling": "assisted",
+     "configured_mode": "assisted",
+     "correction": false,
+     "correction_of": null,
+     "effective_mode": "assisted",
+     "expires_at": 1760086400,
+     "flow": "confirm",
+     "match": "exact",
+     "mode_source": "default",
+     "model": "not_called",
+     "seq": 29,
+     "slot": "card",
+     "source": "early",
+     "tries": 0,
+     "ts": 1760000000,
+     "type": "slot_resolution",
+     "value": "red"
+    }
+   ],
+   "spoken": [
+    "To confirm, you'd like to pay twenty-five dollars toward your OwlBank Red Card from your checking account. Is that right? Say yes or no, or press 1 for yes and 2 for no."
+   ],
+   "status": 200,
+   "step": {
+    "args": {
+     "seq": "#",
+     "text": "red"
+    },
+    "op": "partial"
+   },
+   "store": {
+    "calls": {
+     "<call>": {
+      "changed": {
+       "pending_tool": {
+        "args": {
+         "to": "red"
+        }
+       }
+      }
+     },
+     "<call>#gather#<g4>": {
+      "added": {
+       "call_sid": "<call>#gather#<g4>",
+       "claimed_ms": 1760000000000,
+       "early_ms": 1760000000000,
+       "expires_at": 1760086400,
+       "owner": "early",
+       "sealed_twiml": [
+        "<sealed:sealed_twiml>"
+       ],
+       "started_ms": 1760000000000,
+       "state": "done"
+      }
+     },
+     "<call>#session": {
+      "changed": {
+       "collected": [
+        {
+         "at_api_call": 0,
+         "flow_seq": 1,
+         "name": "zip",
+         "slot_type": "digits",
+         "verified": true
+        },
+        {
+         "at_api_call": 0,
+         "flow_seq": 2,
+         "name": "ssn4",
+         "slot_type": "digits",
+         "verified": true
+        },
+        {
+         "at_api_call": 2,
+         "flow_seq": 2,
+         "name": "otp",
+         "slot_type": "digits",
+         "verified": true
+        },
+        {
+         "at_api_call": 0,
+         "flow_seq": 3,
+         "name": "card",
+         "slot_type": "choice",
+         "verified": false
+        }
+       ],
+       "flow": {
+        "<removed>": [
+         "listed"
+        ],
+        "factor": "yes_no",
+        "spoken": [
+         {
+          "template": "<key>",
+          "text": "Which card would you like to pay: your OwlBank Red Card or your OwlBank Purple Card?"
+         },
+         {
+          "template": "<key>",
+          "text": "To confirm, you'd like to pay twenty-five dollars toward your OwlBank Red Card from your checking account. Is that right? Say yes or no, or press 1 for yes and 2 for no."
+         }
+        ]
+       }
+      }
+     }
+    },
+    "segments": {
+     "<call>|29": {
+      "added": {
+       "answer": "none",
+       "asked": "none",
+       "call_sid": "<call>",
+       "capped": null,
+       "ceiling": "assisted",
+       "configured_mode": "assisted",
+       "correction": false,
+       "correction_of": null,
+       "effective_mode": "assisted",
+       "expires_at": 1760086400,
+       "flow": "confirm",
+       "match": "exact",
+       "mode_source": "default",
+       "model": "not_called",
+       "seq": 29,
+       "slot": "card",
+       "source": "early",
+       "tries": 0,
+       "ts": 1760000000,
+       "type": "slot_resolution",
+       "value": "red"
+      }
+     },
+     "<call>|30": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "seq": 30,
+       "tool": "make_payment",
+       "ts": 1760000000,
+       "type": "confirm_asked"
+      }
+     },
+     "<call>|31": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "To confirm, you'd like to pay twenty-five dollars toward your OwlBank Red Card from your checking account. Is that right? Say yes or no, or press 1 for yes and 2 for no.",
+       "seq": 31,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     }
+    }
+   },
+   "turn": "early.card_red#08",
+   "verbs": [
+    {
+     "Gather": [
+      "Say"
+     ]
+    }
+   ]
+  },
+  {
+   "factor_answer": [
+    {
+     "call_sid": "<call>",
+     "capped": null,
+     "ceiling": "assisted",
+     "configured_mode": "assisted",
+     "digit_count": 1,
+     "effective_mode": "assisted",
+     "event": "factor_answer",
+     "factor": "yes_no",
+     "flow": "confirm",
+     "input_source": "dtmf",
+     "match": "exact",
+     "mode_source": "default",
+     "model": "not_called",
+     "result_kind": "value",
+     "source": "dtmf",
+     "speech_present": false,
+     "tries": 0,
+     "value": "yes"
+    }
+   ],
+   "gathers": [],
+   "next": "/prod/voice/connect-action",
+   "relay": {
+    "conversationConfiguration": "conv_configuration_dddddddddddddddddddddddddd",
+    "dtmfDetection": "false",
+    "events": "speaker-events",
+    "interruptible": "speech",
+    "language": "en-US",
+    "parameters": {
+     "callSid": "<call>"
+    },
+    "speechModel": "nova-3-general",
+    "transcriptionLanguage": "en-US",
+    "transcriptionProvider": "Deepgram",
+    "ttsProvider": "ElevenLabs",
+    "url": "/ws?n=<minted6>",
+    "voice": "UgBBYS2sOqTuMpoF3BR0-v4_turbo",
+    "welcomeGreeting": "Is there anything else I can help you with?",
+    "welcomeGreetingInterruptible": "any"
+   },
+   "routes": [
+    "/voice/factor"
+   ],
+   "slot_resolution": [
+    {
+     "answer": "none",
+     "asked": "none",
+     "call_sid": "<call>",
+     "capped": null,
+     "ceiling": "assisted",
+     "configured_mode": "assisted",
+     "correction": false,
+     "correction_of": null,
+     "effective_mode": "assisted",
+     "expires_at": 1760086400,
+     "flow": "confirm",
+     "match": "exact",
+     "mode_source": "default",
+     "model": "not_called",
+     "seq": 32,
+     "slot": "yes_no",
+     "source": "dtmf",
+     "tries": 0,
+     "ts": 1760000000,
+     "type": "slot_resolution",
+     "value": "yes"
+    }
+   ],
+   "spoken": [
+    "Done. Your payment of twenty-five dollars to your OwlBank Red Card from your checking account is complete. Your confirmation number is five, zero, four, zero, nine, six, four, six.",
+    "Is there anything else I can help you with?"
+   ],
+   "status": 200,
+   "step": {
+    "args": {
+     "digits": "#"
+    },
+    "op": "keys"
+   },
+   "store": {
+    "calls": {
+     "<call>": {
+      "changed": {
+       "last_spoken": {
+        "sealed": "<sealed:sealed>"
+       },
+       "pending_result": {
+        "data": {
+         "amount": "25.00",
+         "confirmation": "50409646",
+         "executed": true,
+         "fromAccount": {
+          "available": "1209.56",
+          "last4": "4821",
+          "type": "checking"
+         },
+         "toAccount": {
+          "balance": "587.40",
+          "last4": "3309",
+          "product": "red",
+          "type": "credit_card"
+         }
+        },
+        "next": "await_caller",
+        "spoken": [
+         {
+          "template": "<key>",
+          "text": "Which card would you like to pay: your OwlBank Red Card or your OwlBank Purple Card?"
+         },
+         {
+          "template": "<key>",
+          "text": "To confirm, you'd like to pay twenty-five dollars toward your OwlBank Red Card from your checking account. Is that right? Say yes or no, or press 1 for yes and 2 for no."
+         },
+         {
+          "template": "<key>",
+          "text": "Done. Your payment of twenty-five dollars to your OwlBank Red Card from your checking account is complete. Your confirmation number is five, zero, four, zero, nine, six, four, six."
+         },
+         {
+          "template": "<key>",
+          "text": "Is there anything else I can help you with?"
+         }
+        ],
+        "status": "completed",
+        "tool": "make_payment"
+       },
+       "ws_nonce_hash": "<minted6:hash>"
+      }
+     },
+     "<call>#idem#tu_pay": {
+      "added": {
+       "call_sid": "<call>#idem#tu_pay",
+       "claimed_at": 1760000000,
+       "customer_id": "C-1001",
+       "expires_at": 1760086400,
+       "kind": "idempotency",
+       "op": "make_payment",
+       "result": {
+        "data": {
+         "amount": "25.00",
+         "confirmation": "50409646",
+         "fromAccount": {
+          "available": "1209.56",
+          "last4": "4821",
+          "type": "checking"
+         },
+         "toAccount": {
+          "balance": "587.40",
+          "last4": "3309",
+          "product": "red",
+          "type": "credit_card"
+         }
+        },
+        "tool": "make_payment"
+       },
+       "state": "done"
+      }
+     },
+     "<call>#session": {
+      "changed": {
+       "flow": null
+      }
+     },
+     "bankclaim#C-1001#v1": {
+      "added": {
+       "call_sid": "bankclaim#C-1001#v1",
+       "claimed_at": 1760000000,
+       "expires_at": 1760003600,
+       "kind": "bank_write_claim"
+      }
+     }
+    },
+    "customers": {
+     "C-1001": {
+      "changed": {
+       "accounts": [
+        {
+         "asOf": "2026-10-10T14:58:00Z",
+         "available": "1209.56",
+         "currency": "USD",
+         "current": "1285.06",
+         "last4": "4821",
+         "nickname": "Everyday Checking",
+         "pending": "75.50",
+         "transactions": [
+          {
+           "amount": "-25.00",
+           "confirmation": "50409646",
+           "date": "2025-10-09",
+           "description": "Payment to credit card ending 3309",
+           "status": "posted"
+          },
+          {
+           "amount": "-4.50",
+           "date": "2026-10-09",
+           "description": "Coffee Example Co",
+           "status": "pending"
+          },
+          {
+           "amount": "-71.00",
+           "date": "2026-10-09",
+           "description": "Grocery Sample Mart",
+           "status": "pending"
+          },
+          {
+           "amount": "2100.00",
+           "date": "2026-10-08",
+           "description": "Payroll Example Corp",
+           "status": "posted"
+          },
+          {
+           "amount": "-88.20",
+           "date": "2026-10-07",
+           "description": "Utility Sample Power",
+           "status": "posted"
+          }
+         ],
+         "type": "checking"
+        },
+        {
+         "asOf": "2026-10-10T14:58:00Z",
+         "available": "8420.00",
+         "currency": "USD",
+         "current": "8420.00",
+         "last4": "7730",
+         "nickname": "Rainy Day Savings",
+         "pending": "0.00",
+         "transactions": [
+          {
+           "amount": "6.92",
+           "date": "2026-10-01",
+           "description": "Interest",
+           "status": "posted"
+          },
+          {
+           "amount": "500.00",
+           "date": "2026-09-15",
+           "description": "Transfer from checking",
+           "status": "posted"
+          }
+         ],
+         "type": "savings"
+        },
+        {
+         "asOf": "2026-10-10T14:58:00Z",
+         "available": "4412.60",
+         "credit_limit": "5000.00",
+         "currency": "USD",
+         "current": "587.40",
+         "due_date": "2026-10-25",
+         "last4": "3309",
+         "minimum_due": "35.00",
+         "nickname": "OwlBank Red Card",
+         "pending": "0.00",
+         "product": "red",
+         "transactions": [
+          {
+           "amount": "25.00",
+           "confirmation": "50409646",
+           "date": "2025-10-09",
+           "description": "Payment received, thank you",
+           "status": "posted"
+          },
+          {
+           "amount": "-412.40",
+           "date": "2026-10-05",
+           "description": "Example Airlines",
+           "status": "posted"
+          },
+          {
+           "amount": "-200.00",
+           "date": "2026-10-02",
+           "description": "Bookshop Sample",
+           "status": "posted"
+          }
+         ],
+         "type": "credit_card"
+        },
+        {
+         "asOf": "2026-10-10T14:58:00Z",
+         "available": "2759.15",
+         "credit_limit": "3000.00",
+         "currency": "USD",
+         "current": "240.85",
+         "due_date": "2026-10-28",
+         "last4": "5146",
+         "minimum_due": "25.00",
+         "nickname": "OwlBank Purple Card",
+         "pending": "0.00",
+         "product": "purple",
+         "transactions": [
+          {
+           "amount": "-140.85",
+           "date": "2026-10-06",
+           "description": "Hardware Sample Store",
+           "status": "posted"
+          },
+          {
+           "amount": "-100.00",
+           "date": "2026-10-03",
+           "description": "Example Fuel Stop",
+           "status": "posted"
+          }
+         ],
+         "type": "credit_card"
+        }
+       ],
+       "version": 1
+      }
+     }
+    },
+    "segments": {
+     "<call>|32": {
+      "added": {
+       "answer": "none",
+       "asked": "none",
+       "call_sid": "<call>",
+       "capped": null,
+       "ceiling": "assisted",
+       "configured_mode": "assisted",
+       "correction": false,
+       "correction_of": null,
+       "effective_mode": "assisted",
+       "expires_at": 1760086400,
+       "flow": "confirm",
+       "match": "exact",
+       "mode_source": "default",
+       "model": "not_called",
+       "seq": 32,
+       "slot": "yes_no",
+       "source": "dtmf",
+       "tries": 0,
+       "ts": 1760000000,
+       "type": "slot_resolution",
+       "value": "yes"
+      }
+     },
+     "<call>|33": {
+      "added": {
+       "answer": "yes",
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "seq": 33,
+       "tool": "make_payment",
+       "ts": 1760000000,
+       "type": "confirm_answer"
+      }
+     },
+     "<call>|34": {
+      "added": {
+       "call_sid": "<call>",
+       "error": null,
+       "expires_at": 1760086400,
+       "outcome": "ok",
+       "seq": 34,
+       "tool": "make_payment",
+       "ts": 1760000000,
+       "type": "tool_result"
+      }
+     },
+     "<call>|35": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "Done. Your payment of twenty-five dollars to your OwlBank Red Card from your checking account is complete. Your confirmation number is five, zero, four, zero, nine, six, four, six.",
+       "seq": 35,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|36": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "Is there anything else I can help you with?",
+       "seq": 36,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|37": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "level": 3,
+       "outcome": "completed",
+       "seq": 37,
+       "to": "ai",
+       "ts": 1760000000,
+       "type": "handoff"
+      }
+     }
+    }
+   },
+   "turn": "early.card_red#09",
+   "verbs": [
+    "Say",
+    {
+     "Connect": [
+      {
+       "ConversationRelay": [
+        "Parameter"
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

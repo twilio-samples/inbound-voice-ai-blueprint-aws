@@ -492,6 +492,9 @@ class InfraConfig:
     speech_log: str = DEFAULT_SPEECH_LOG
     #: ``speechLogRedaction``: ``on`` (default, every stage) or ``off``.
     speech_log_redaction: str = DEFAULT_SPEECH_LOG_REDACTION
+    #: ``slotDebug``: unredacted resolver requests and replies in the front door's ``slot_trace``
+    #: lines. Off by default; ``true`` only at ``stage=dev`` (:func:`_slot_debug`).
+    slot_debug: bool = False
     #: ``basicAuthUser``: the fixed user in the generated Basic auth secret.
     basic_auth_user: str = DEFAULT_BASIC_AUTH_USER
     #: ``callObservability``: ``off`` (default) or ``on``. Read :attr:`call_observability_on`.
@@ -1160,6 +1163,16 @@ def _failover_test(ctx: Mapping[str, Any], *, stage: str) -> float | None:
     return value
 
 
+def _slot_debug(ctx: Mapping[str, Any], *, stage: str) -> bool:
+    """``slotDebug``: ``true`` or ``false`` (default). ``true`` at any stage but ``dev`` fails synth:
+    the front door would log the caller's words unredacted."""
+    on = _bool(ctx, "slotDebug", False)
+    if on and stage != "dev":
+        raise ConfigError(f"slotDebug=true is allowed at stage=dev only, not stage={stage} (it logs the "
+                          "caller's words and the resolver's replies unredacted)")
+    return on
+
+
 def _memory_trait_groups(ctx: Mapping[str, Any]) -> tuple[str, ...]:
     """``memoryTraitGroups``: comma-separated Memory trait group names (1 to 10, no duplicates)."""
     raw = ctx.get("memoryTraitGroups")
@@ -1446,6 +1459,7 @@ def from_context(ctx: Mapping[str, Any], *, base_dir: Path) -> InfraConfig:
         speech_log=_choice(ctx, "speechLog", SPEECH_LOG_MODES, DEFAULT_SPEECH_LOG),
         speech_log_redaction=_choice(ctx, "speechLogRedaction", SPEECH_LOG_MODES,
                                      DEFAULT_SPEECH_LOG_REDACTION),
+        slot_debug=_slot_debug(ctx, stage=stage),
         basic_auth_user=_basic_auth_user(ctx),
         human_leg_conversation=_choice(ctx, "humanLegConversation", HUMAN_LEG_MODES,
                                        DEFAULT_HUMAN_LEG_CONVERSATION),

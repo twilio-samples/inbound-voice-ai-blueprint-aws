@@ -1675,7 +1675,9 @@ class StrandsAgentClient:
     ``gateway_tools`` gives the listed Gateway tools (default: none). ``session_manager_factory
     (session_id, mode)`` makes the call's session manager; by default it is the AgentCore Memory one
     (:func:`memory_session_manager_factory`) when ``settings.memory_id`` is set, else history stays in
-    memory. ``clock`` is for the cache's idle eviction (tests). ``cards``: the ``card`` options that
+    memory. ``clock`` is for the cache's idle eviction (tests); ``guard_clock`` is the guarded models'
+    clock for the first-token deadline (tests: one that moves only when a fake model stalls keeps an
+    answering fake from missing the deadline on a busy machine). ``cards``: the ``card`` options that
     ``make_payment.to`` offers (default: the seed's); the bridge checks ``to`` against the live policy.
     ``reason_descriptions``: the ``escalate`` reasons' descriptions, a mapping or a zero-argument
     callable read at each agent build (the live policy's: :meth:`use_reason_descriptions`); default
@@ -1697,6 +1699,7 @@ class StrandsAgentClient:
                  gateway_tools: GatewayToolProvider | None = None,
                  session_manager_factory: SessionManagerFactory | None = None,
                  clock: Callable[[], float] = time.monotonic,
+                 guard_clock: Callable[[], float] = time.monotonic,
                  cards: Collection[str] = DEFAULT_CARDS,
                  reason_descriptions: ReasonDescriptions = DEFAULT_REASON_DESCRIPTIONS,
                  failover_state: FailoverState | None = None,
@@ -1723,6 +1726,7 @@ class StrandsAgentClient:
             session_manager_factory = memory_session_manager_factory(settings.memory_id, settings.region)
         self._session_manager_factory = session_manager_factory
         self._clock = clock
+        self._guard_clock = guard_clock
         self._cards = cards
         self._reason_descriptions: ReasonDescriptions = reason_descriptions
         self._end_call: EndCallSwitch = True
@@ -1942,7 +1946,8 @@ class StrandsAgentClient:
     def _guard(self, inner: Model, index: int) -> GuardedModel:
         s = self.settings
         return GuardedModel(inner, entry=index, deadline_s=self._failover.settings.entry(index).deadline_s,
-                            stage=s.stage, test_delay_s=s.failover_test_s if index == 0 else None)
+                            stage=s.stage, test_delay_s=s.failover_test_s if index == 0 else None,
+                            clock=self._guard_clock)
 
     def _call_models(self, session_id: str) -> _CallModels:
         """The agent's model per entry: the bare model for a list of one (today's path), else a

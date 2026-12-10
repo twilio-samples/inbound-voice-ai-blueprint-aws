@@ -18,7 +18,9 @@ from owlbank.policy import Policy
 from owlbank.slots import OptionView, Pending, commands_from_catalog, make_context, resolve
 from owlbank.slots.dialog import DETERMINISTIC_SOURCES
 from owlbank.slots.types import SOURCES
-from owlbank.slots.validators import ORDINAL_WORDS, early_choice, ordinal_where
+from owlbank.slots.normalize import ORDINAL_WORDS
+from owlbank.slots.types.choice import ordinal_where
+from owlbank.slots.validators import early_choice
 
 DATA = Path(__file__).resolve().parents[2] / "data"
 CATALOG = json.loads((DATA / "prompt_catalog.json").read_text())

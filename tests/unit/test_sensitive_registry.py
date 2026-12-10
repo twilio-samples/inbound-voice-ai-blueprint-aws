@@ -7,15 +7,23 @@ state's ``sealed_sensitive`` and registers it for the exact-value scrub in this 
 
 from __future__ import annotations
 
+import ast
 import json
 import logging
-from typing import Any
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, ClassVar, cast
 
 import pytest
 
 from owlbank import callstate as cs
 from owlbank import segments as sg
 from owlbank import sensitive
+from owlbank.slot_policy import SlotSettings
+from owlbank.slots.types.choice import ChoiceType
+from owlbank.slots.types.registry import REGISTRY
 from owlbank.store import MemoryStore
 from owlbank.token_seal import FakeSealer, UnsealError
 from tests import logutil
@@ -321,7 +329,7 @@ def test_yes_no_and_choice_values_are_sealed_but_never_registered(
     assert value not in logutil.text_of(caplog.records)
 
 
-@pytest.mark.parametrize("slot_type", ["digits", "amount", "date", None])
+@pytest.mark.parametrize("slot_type", ["digits", "currency", "number", "date", None])
 def test_other_slot_types_are_registered(slot_type: str | None) -> None:
     store, sealer = _store(), FakeSealer()
     sensitive.remember(store, sealer, SID, VALUE, slot="ssn4", slot_type=slot_type, now=_now)
@@ -468,3 +476,62 @@ def test_a_successful_retry_does_not_clear_unverifiable() -> None:
     assert sensitive.is_unverifiable(SID)  # fails closed: stays set until forget
     sensitive.forget(SID)
     assert not sensitive.is_unverifiable(SID)
+
+
+# --------------------------------------------------------------------------- rules come from the registry
+
+def _string_constants_outside_docstrings(tree: ast.Module) -> set[str]:
+    docstrings = {id(n.body[0].value) for n in ast.walk(tree)
+                  if isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                  and n.body and isinstance(n.body[0], ast.Expr)
+                  and isinstance(n.body[0].value, ast.Constant)}
+    return {n.value for n in ast.walk(tree)
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docstrings}
+
+
+def test_sensitive_names_no_slot_type() -> None:
+    """Which types are scrubbed by exact value or masked by span is read from the registry, so a
+    new type needs no edit here."""
+    path = Path(sensitive.__file__)
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    assert _string_constants_outside_docstrings(tree).isdisjoint(REGISTRY)
+
+
+def test_sensitive_imports_alone_in_a_fresh_interpreter() -> None:
+    """``owlbank.sensitive`` reads the registry, whose package imports modules that import
+    ``owlbank.sensitive``; importing it first must not hit a cycle."""
+    done = subprocess.run([sys.executable, "-c", "import owlbank.sensitive"], capture_output=True,
+                          text=True, timeout=60, check=False)
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize("name", list(REGISTRY))
+def test_registration_follows_the_types_exact_value_flag(name: str) -> None:
+    store, sealer = _store(), FakeSealer()
+    sensitive.remember(store, sealer, SID, "12345678", slot="s", slot_type=name, now=_now)
+    want = frozenset({"12345678"}) if REGISTRY[name].registers_exact_value else frozenset()
+    assert sg.sensitive_values(SID) == want
+
+
+def test_an_unregistered_type_name_is_registered_fail_closed() -> None:
+    store, sealer = _store(), FakeSealer()
+    sensitive.remember(store, sealer, SID, "12345678", slot="s", slot_type="no_such_type", now=_now)
+    assert sg.sensitive_values(SID) == frozenset({"12345678"})
+
+
+class _MenuType(ChoiceType):
+    name: ClassVar[str] = "menu"
+
+
+def _slot(slot_type: str) -> SlotSettings:
+    return cast(SlotSettings, SimpleNamespace(name="pick", decl=SimpleNamespace(slot_type=slot_type)))
+
+
+def test_a_new_span_masked_type_is_masked_by_its_span(monkeypatch: pytest.MonkeyPatch) -> None:
+    speech, span = "the savings account please, 4", (4, 19)
+    # Unknown to the registry: a value masks every number run, not the span.
+    assert sensitive.placeholder_text(speech, _slot("menu"), "opt_b", span=span) \
+        == "the savings account please, [pick]"
+    monkeypatch.setattr(sensitive, "REGISTRY", {**REGISTRY, "menu": _MenuType()})
+    assert sensitive.placeholder_text(speech, _slot("menu"), "opt_b", span=span) == "the [pick] please, 4"
+    assert sensitive.placeholder_text(speech, _slot("menu"), "opt_b") == "[pick]"

@@ -15,6 +15,7 @@ from lambdas.admin_api.config import AdminConfig
 from owlbank.policy import Policy
 from owlbank.slot_policy import gather_input
 from owlbank.slots import modes
+from owlbank.slots.types.registry import REGISTRY
 from owlbank.store import MemoryStore
 from tests.admin_api_fakes import POOL_ID, Clock, FakeCognito, call, claims, seeded_store
 
@@ -81,7 +82,8 @@ def test_get_slots_lists_every_slot_with_its_settings() -> None:
         "name": "zip", "type": "digits", "sensitive": False, "keypad_only": False, "barge_in": True,
         "maxRetries": 2, "is_factor": True, "effective_keypad_only": False, "flow": None, "rev": 0,
         "loaded": True, "problems": [], "mode": None, "confirm": "when_inferred", "options": None,
-        "modes": {f: {"configured": "assisted", "source": "default", "ceiling": "assisted",
+        "resolverHint": {}, "resolverExamples": {}, "resolverTypeExamples": True,
+        "uses": s["zip"]["uses"], "modes": {f: {"configured": "assisted", "source": "default", "ceiling": "assisted",
                       "effective": "assisted", "capped": None} for f in ("login", "stepup")},
         "warnings": [{"code": "verification_not_sensitive", "slot": "zip",
                       "message": s["zip"]["warnings"][0]["message"]}],
@@ -90,6 +92,19 @@ def test_get_slots_lists_every_slot_with_its_settings() -> None:
     assert s["yes_no"]["is_factor"] is False and s["yes_no"]["type"] == "yes_no"
     assert s["yes_no"]["flow"] == "confirm" and s["yes_no"]["warnings"] == []
     assert body["takes_effect_s"] == 60
+
+
+def test_get_slots_lists_every_registered_type_with_its_constraints() -> None:
+    api, _ = make()
+    status, body = call(api, "GET", "/slots", who=VIEWER)
+    assert status == 200, body
+    assert body["types"] == [
+        {"name": name, "options": t.declares_options, "constraints": list(t.constraint_keys)}
+        for name, t in REGISTRY.items()]
+    by_name = {t["name"]: t for t in body["types"]}
+    assert {"phone", "number"} <= set(by_name)
+    assert by_name["phone"]["constraints"] == ["length"]
+    assert [n for n, t in by_name.items() if t["options"]] == ["choice"]
 
 
 def test_get_slots_verification_warning_only_for_factors_not_sensitive() -> None:

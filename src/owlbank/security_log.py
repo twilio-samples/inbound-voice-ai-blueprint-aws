@@ -11,7 +11,6 @@ term ``twilio_auth_failed`` (a literal term, which also appears as the ``message
 JSON logging), and may split by ``component``/``reason`` with a JSON filter on ``$.event``.
 The line never carries request data: no URL, header, parameter or nonce. (``call_sid`` is
 there when the invocation or session has one: it is the key for tracing the call.)
-:func:`auth_failed_line` still renders the same fields as the compact JSON text.
 
 **Basic challenge line.** Twilio sends the first request of every password-protected
 webhook without credentials and repeats it with ``Authorization: Basic`` only after a ``401``
@@ -80,13 +79,6 @@ _QUERY = re.compile(r"((?:[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s?#'\"<>]*|(?<![\w/])/[^
 _REDACTED = r"\1[redacted]"
 #: A query without its URL (two or more ``name=value`` joined by ``&``: a logged ``url.query``).
 _BARE_QUERY = re.compile(r"(?<![^\s'\"<>(\[{,;:])[\w.~%+\-]+=[^\s&'\"<>]*(?:&[\w.~%+\-]+=[^\s&'\"<>]*)+")
-
-
-def auth_failed_line(component: str, reason: str) -> str:
-    if component not in COMPONENTS or reason not in REASONS:
-        raise ValueError("unknown component or reason")
-    return json.dumps({"event": AUTH_FAILED_EVENT, "component": component, "reason": reason},
-                      separators=(",", ":"))
 
 
 def auth_failed(component: str, reason: str) -> None:

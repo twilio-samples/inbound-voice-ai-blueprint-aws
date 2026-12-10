@@ -1,0 +1,881 @@
+{
+ "about": "An inferred ZIP read back and refused.",
+ "format": 1,
+ "id": "login.assisted.zip_inferred_no",
+ "setup": {
+  "calls": false,
+  "config": {},
+  "default": null,
+  "flex": true,
+  "mode": "assisted",
+  "policy": {},
+  "resolver": [
+   {
+    "kind": "inferred",
+    "outcome": "ok",
+    "value": "#####"
+   }
+  ]
+ },
+ "steps": [
+  {
+   "args": {
+    "customer": "C-####",
+    "name": "zip",
+    "value": "#####"
+   },
+   "op": "set_factor"
+  },
+  {
+   "args": {
+    "ani": "+###########",
+    "trusted": true
+   },
+   "op": "incoming"
+  },
+  {
+   "args": {
+    "digit": ""
+   },
+   "op": "language"
+  },
+  {
+   "args": {
+    "confidence": "#.#",
+    "text": "#####, oh, no actually it is #####"
+   },
+   "op": "say"
+  },
+  {
+   "args": {
+    "confidence": "#.#",
+    "text": "no"
+   },
+   "op": "say"
+  },
+  {
+   "args": {
+    "digits": "#####"
+   },
+   "op": "keys"
+  }
+ ],
+ "turns": [
+  {
+   "factor_answer": [],
+   "gathers": [
+    {
+     "action": "/prod/voice/language",
+     "actionOnEmptyResult": "true",
+     "input": "dtmf",
+     "method": "POST",
+     "numDigits": "1",
+     "timeout": "3"
+    }
+   ],
+   "next": "/prod/voice/language",
+   "relay": null,
+   "routes": [
+    "/voice/incoming"
+   ],
+   "slot_resolution": [],
+   "spoken": [
+    "Welcome to OwlBank. This call may be recorded and transcribed for quality and training.",
+    "Para español, oprima dos."
+   ],
+   "status": 200,
+   "step": {
+    "args": {
+     "ani": "+###########",
+     "trusted": true
+    },
+    "op": "incoming"
+   },
+   "store": {
+    "calls": {
+     "<call>": {
+      "added": {
+       "agent_owner": null,
+       "ai_sessions": 0,
+       "ani": "+12025550101",
+       "ani_trusted": true,
+       "attempts": {},
+       "call_sid": "<call>",
+       "candidate_ids": [
+        "C-1001"
+       ],
+       "escalation": null,
+       "expires_at": 1760086400,
+       "factors_verified": [],
+       "identity_source": "ani",
+       "interrupted_utterance": null,
+       "language": "en-US",
+       "last_spoken": null,
+       "level": 0,
+       "login_closed": false,
+       "otp_send": null,
+       "pending_result": null,
+       "pending_tool": null,
+       "prefetched": null,
+       "recap": null,
+       "relay_minted_at": null,
+       "sealed_sensitive": [],
+       "sealed_token": null,
+       "step_up_target": null,
+       "stir_verstat": "TN-Validation-Passed-A",
+       "verified_customer_id": null,
+       "welcome_offer": null,
+       "welcome_prepared": null,
+       "ws_nonce_hash": null
+      }
+     },
+     "<call>#session": {
+      "added": {
+       "call_sid": "<call>#session",
+       "collected": [],
+       "conversation_id": null,
+       "ended": false,
+       "ended_at": null,
+       "expires_at": 1760086400,
+       "flow": null,
+       "flow_seq": 0,
+       "keyed_tries": 0,
+       "lookup": "ok",
+       "relay_failures": 0,
+       "stepups": 0,
+       "stream_reconnects": 0,
+       "welcome_requested": false
+      }
+     }
+    },
+    "segments": {
+     "<call>|1": {
+      "added": {
+       "ani_match_counts": true,
+       "ani_present": true,
+       "ani_trusted": true,
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "seq": 1,
+       "stir_verstat": "TN-Validation-Passed-A",
+       "ts": 1760000000,
+       "type": "call_start"
+      }
+     },
+     "<call>|2": {
+      "added": {
+       "call_sid": "<call>",
+       "count": 1,
+       "expires_at": 1760086400,
+       "outcome": "match",
+       "seq": 2,
+       "ts": 1760000000,
+       "type": "lookup"
+      }
+     },
+     "<call>|3": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "Welcome to OwlBank. This call may be recorded and transcribed for quality and training.",
+       "seq": 3,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|4": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "Para español, oprima dos.",
+       "seq": 4,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     }
+    }
+   },
+   "turn": "login.assisted.zip_inferred_no#01",
+   "verbs": [
+    {
+     "Gather": [
+      "Say",
+      "Say"
+     ]
+    },
+    "Redirect"
+   ]
+  },
+  {
+   "factor_answer": [],
+   "gathers": [
+    {
+     "action": "/prod/voice/factor",
+     "actionOnEmptyResult": "true",
+     "finishOnKey": "#",
+     "input": "dtmf speech",
+     "language": "en-US",
+     "method": "POST",
+     "numDigits": "5",
+     "speechModel": "deepgram_nova-3",
+     "speechTimeout": "3",
+     "timeout": "3"
+    }
+   ],
+   "next": "/prod/voice/factor",
+   "relay": null,
+   "routes": [
+    "/voice/language"
+   ],
+   "slot_resolution": [],
+   "spoken": [
+    "Please say or enter your five-digit ZIP code. If you can't, press pound."
+   ],
+   "status": 200,
+   "step": {
+    "args": {
+     "digit": ""
+    },
+    "op": "language"
+   },
+   "store": {
+    "calls": {
+     "<call>#session": {
+      "changed": {
+       "flow": {
+        "api_calls": 0,
+        "earlier_strikes": 0,
+        "factor": "zip",
+        "kind": "login",
+        "modes": {
+         "otp": {
+          "capped": null,
+          "ceiling": "assisted",
+          "configured": "assisted",
+          "effective": "assisted",
+          "source": "default"
+         },
+         "phone": {
+          "capped": null,
+          "ceiling": "assisted",
+          "configured": "assisted",
+          "effective": "assisted",
+          "source": "default"
+         },
+         "ssn4": {
+          "capped": null,
+          "ceiling": "assisted",
+          "configured": "assisted",
+          "effective": "assisted",
+          "source": "default"
+         },
+         "zip": {
+          "capped": null,
+          "ceiling": "assisted",
+          "configured": "assisted",
+          "effective": "assisted",
+          "source": "default"
+         }
+        },
+        "pending": null,
+        "reminders": 0,
+        "repeats": 0,
+        "seq": 1,
+        "spoken": [
+         {
+          "template": "<key>",
+          "text": "Please say or enter your five-digit ZIP code. If you can't, press pound."
+         }
+        ],
+        "target_level": 1,
+        "tool": null,
+        "tries": {
+         "zip": 0
+        }
+       },
+       "flow_seq": 1
+      }
+     }
+    },
+    "segments": {
+     "<call>|5": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "outcome": "en-US",
+       "prompt_key": "<key>",
+       "seq": 5,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|6": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "Please say or enter your five-digit ZIP code. If you can't, press pound.",
+       "seq": 6,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|7": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "factor": "zip",
+       "seq": 7,
+       "ts": 1760000000,
+       "type": "factor_asked"
+      }
+     }
+    }
+   },
+   "turn": "login.assisted.zip_inferred_no#02",
+   "verbs": [
+    {
+     "Gather": [
+      "Say"
+     ]
+    }
+   ]
+  },
+  {
+   "factor_answer": [
+    {
+     "call_sid": "<call>",
+     "capped": null,
+     "ceiling": "assisted",
+     "configured_mode": "assisted",
+     "digit_count": 0,
+     "effective_mode": "assisted",
+     "event": "factor_answer",
+     "factor": "zip",
+     "flow": "login",
+     "input_source": "none",
+     "match": "inferred",
+     "mode_source": "default",
+     "model": "ok",
+     "result_kind": "value",
+     "source": "model",
+     "speech": "[zip], no actually it is [zip]",
+     "speech_present": true,
+     "tries": 0
+    }
+   ],
+   "gathers": [
+    {
+     "action": "/prod/voice/factor",
+     "actionOnEmptyResult": "true",
+     "finishOnKey": "#",
+     "input": "dtmf speech",
+     "language": "en-US",
+     "method": "POST",
+     "speechModel": "deepgram_nova-3",
+     "speechTimeout": "2",
+     "timeout": "3"
+    }
+   ],
+   "next": "/prod/voice/factor",
+   "relay": null,
+   "routes": [
+    "/voice/factor"
+   ],
+   "slot_resolution": [
+    {
+     "answer": "none",
+     "asked": "confirm_digits",
+     "call_sid": "<call>",
+     "capped": null,
+     "ceiling": "assisted",
+     "configured_mode": "assisted",
+     "correction": false,
+     "correction_of": null,
+     "effective_mode": "assisted",
+     "expires_at": 1760086400,
+     "flow": "login",
+     "match": "inferred",
+     "mode_source": "default",
+     "model": "ok",
+     "seq": 8,
+     "slot": "zip",
+     "source": "model",
+     "tries": 0,
+     "ts": 1760000000,
+     "type": "slot_resolution",
+     "value": "12345"
+    }
+   ],
+   "spoken": [
+    "Did you mean one, two, three, four, five?"
+   ],
+   "status": 200,
+   "step": {
+    "args": {
+     "confidence": "#.#",
+     "text": "#####, oh, no actually it is #####"
+    },
+    "op": "say"
+   },
+   "store": {
+    "calls": {
+     "<call>#session": {
+      "changed": {
+       "flow": {
+        "pending": {
+         "candidates": [],
+         "kind": "confirm_digits",
+         "listed": [],
+         "option": null,
+         "sealed_value": "<sealed:zip>",
+         "slot": "zip"
+        },
+        "spoken": [
+         {
+          "template": "<key>",
+          "text": "Please say or enter your five-digit ZIP code. If you can't, press pound."
+         },
+         {
+          "template": "<key>",
+          "text": "Did you mean one, two, three, four, five?"
+         }
+        ],
+        "tries": {
+         "zip": 1
+        }
+       }
+      }
+     }
+    },
+    "segments": {
+     "<call>|8": {
+      "added": {
+       "answer": "none",
+       "asked": "confirm_digits",
+       "call_sid": "<call>",
+       "capped": null,
+       "ceiling": "assisted",
+       "configured_mode": "assisted",
+       "correction": false,
+       "correction_of": null,
+       "effective_mode": "assisted",
+       "expires_at": 1760086400,
+       "flow": "login",
+       "match": "inferred",
+       "mode_source": "default",
+       "model": "ok",
+       "seq": 8,
+       "slot": "zip",
+       "source": "model",
+       "tries": 0,
+       "ts": 1760000000,
+       "type": "slot_resolution",
+       "value": "12345"
+      }
+     },
+     "<call>|9": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "Did you mean one, two, three, four, five?",
+       "seq": 9,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     }
+    }
+   },
+   "turn": "login.assisted.zip_inferred_no#03",
+   "verbs": [
+    {
+     "Gather": [
+      "Say"
+     ]
+    }
+   ]
+  },
+  {
+   "factor_answer": [
+    {
+     "call_sid": "<call>",
+     "capped": null,
+     "ceiling": "assisted",
+     "configured_mode": "assisted",
+     "digit_count": 0,
+     "effective_mode": "assisted",
+     "event": "factor_answer",
+     "factor": "zip",
+     "flow": "login",
+     "input_source": "speech",
+     "match": "exact",
+     "mode_source": "default",
+     "model": "not_called",
+     "result_kind": "value",
+     "source": "speech",
+     "speech": "no",
+     "speech_present": true,
+     "tries": 1
+    }
+   ],
+   "gathers": [
+    {
+     "action": "/prod/voice/factor",
+     "actionOnEmptyResult": "true",
+     "finishOnKey": "#",
+     "input": "dtmf speech",
+     "language": "en-US",
+     "method": "POST",
+     "numDigits": "5",
+     "speechModel": "deepgram_nova-3",
+     "speechTimeout": "3",
+     "timeout": "3"
+    }
+   ],
+   "next": "/prod/voice/factor",
+   "relay": null,
+   "routes": [
+    "/voice/factor"
+   ],
+   "slot_resolution": [
+    {
+     "answer": "no",
+     "asked": "confirm_digits",
+     "call_sid": "<call>",
+     "capped": null,
+     "ceiling": "assisted",
+     "configured_mode": "assisted",
+     "correction": false,
+     "correction_of": null,
+     "effective_mode": "assisted",
+     "expires_at": 1760086400,
+     "flow": "login",
+     "match": "exact",
+     "mode_source": "default",
+     "model": "not_called",
+     "seq": 10,
+     "slot": "zip",
+     "source": "speech",
+     "tries": 1,
+     "ts": 1760000000,
+     "type": "slot_resolution"
+    }
+   ],
+   "spoken": [
+    "Please say or enter your five-digit ZIP code. If you can't, press pound."
+   ],
+   "status": 200,
+   "step": {
+    "args": {
+     "confidence": "#.#",
+     "text": "no"
+    },
+    "op": "say"
+   },
+   "store": {
+    "calls": {
+     "<call>#session": {
+      "changed": {
+       "flow": {
+        "pending": null,
+        "spoken": [
+         {
+          "template": "<key>",
+          "text": "Please say or enter your five-digit ZIP code. If you can't, press pound."
+         },
+         {
+          "template": "<key>",
+          "text": "Did you mean one, two, three, four, five?"
+         },
+         {
+          "template": "<key>",
+          "text": "Please say or enter your five-digit ZIP code. If you can't, press pound."
+         }
+        ],
+        "tries": {
+         "zip": 2
+        }
+       }
+      }
+     }
+    },
+    "segments": {
+     "<call>|10": {
+      "added": {
+       "answer": "no",
+       "asked": "confirm_digits",
+       "call_sid": "<call>",
+       "capped": null,
+       "ceiling": "assisted",
+       "configured_mode": "assisted",
+       "correction": false,
+       "correction_of": null,
+       "effective_mode": "assisted",
+       "expires_at": 1760086400,
+       "flow": "login",
+       "match": "exact",
+       "mode_source": "default",
+       "model": "not_called",
+       "seq": 10,
+       "slot": "zip",
+       "source": "speech",
+       "tries": 1,
+       "ts": 1760000000,
+       "type": "slot_resolution"
+      }
+     },
+     "<call>|11": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "Please say or enter your five-digit ZIP code. If you can't, press pound.",
+       "seq": 11,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     }
+    }
+   },
+   "turn": "login.assisted.zip_inferred_no#04",
+   "verbs": [
+    {
+     "Gather": [
+      "Say"
+     ]
+    }
+   ]
+  },
+  {
+   "factor_answer": [
+    {
+     "call_sid": "<call>",
+     "capped": null,
+     "ceiling": "assisted",
+     "configured_mode": "assisted",
+     "digit_count": 5,
+     "effective_mode": "assisted",
+     "event": "factor_answer",
+     "factor": "zip",
+     "flow": "login",
+     "input_source": "dtmf",
+     "match": "exact",
+     "mode_source": "default",
+     "model": "not_called",
+     "result_kind": "value",
+     "source": "dtmf",
+     "speech_present": false,
+     "tries": 2
+    }
+   ],
+   "gathers": [
+    {
+     "action": "/prod/voice/factor",
+     "actionOnEmptyResult": "true",
+     "finishOnKey": "#",
+     "input": "dtmf speech",
+     "language": "en-US",
+     "method": "POST",
+     "numDigits": "5",
+     "speechModel": "deepgram_nova-3",
+     "speechTimeout": "3",
+     "timeout": "3"
+    }
+   ],
+   "next": "/prod/voice/factor",
+   "relay": null,
+   "routes": [
+    "/voice/factor"
+   ],
+   "slot_resolution": [
+    {
+     "answer": "none",
+     "asked": "none",
+     "call_sid": "<call>",
+     "capped": null,
+     "ceiling": "assisted",
+     "configured_mode": "assisted",
+     "correction": false,
+     "correction_of": null,
+     "effective_mode": "assisted",
+     "expires_at": 1760086400,
+     "flow": "login",
+     "match": "exact",
+     "mode_source": "default",
+     "model": "not_called",
+     "seq": 12,
+     "slot": "zip",
+     "source": "dtmf",
+     "tries": 2,
+     "ts": 1760000000,
+     "type": "slot_resolution",
+     "value": "94105"
+    }
+   ],
+   "spoken": [
+    "Sorry, that didn't match our records. Let's try again.",
+    "Please say or enter your five-digit ZIP code. If you can't, press pound."
+   ],
+   "status": 200,
+   "step": {
+    "args": {
+     "digits": "#####"
+    },
+    "op": "keys"
+   },
+   "store": {
+    "calls": {
+     "<call>": {
+      "changed": {
+       "attempts": {
+        "zip": 1
+       }
+      }
+     },
+     "<call>#session": {
+      "changed": {
+       "collected": [
+        {
+         "at_api_call": 0,
+         "flow_seq": 1,
+         "name": "zip",
+         "slot_type": "digits",
+         "verified": true
+        }
+       ],
+       "flow": {
+        "api_calls": 1,
+        "spoken": [
+         {
+          "template": "<key>",
+          "text": "Please say or enter your five-digit ZIP code. If you can't, press pound."
+         },
+         {
+          "template": "<key>",
+          "text": "Did you mean one, two, three, four, five?"
+         },
+         {
+          "template": "<key>",
+          "text": "Please say or enter your five-digit ZIP code. If you can't, press pound."
+         },
+         {
+          "template": "<key>",
+          "text": "Sorry, that didn't match our records. Let's try again."
+         },
+         {
+          "template": "<key>",
+          "text": "Please say or enter your five-digit ZIP code. If you can't, press pound."
+         }
+        ],
+        "tries": {
+         "zip": 0
+        }
+       }
+      }
+     },
+     "ratelimit#call#<call>#verify#1": {
+      "added": {
+       "call_sid": "ratelimit#call#<call>#verify#1",
+       "claimed_at": 1760000000,
+       "expires_at": 1760086400,
+       "kind": "rate_limit_slot"
+      }
+     },
+     "ratelimit#customer#C-1001#w488888#1": {
+      "added": {
+       "call_sid": "ratelimit#customer#C-1001#w488888#1",
+       "claimed_at": 1760000000,
+       "expires_at": 1760003600,
+       "kind": "rate_limit_slot"
+      }
+     }
+    },
+    "segments": {
+     "<call>|12": {
+      "added": {
+       "answer": "none",
+       "asked": "none",
+       "call_sid": "<call>",
+       "capped": null,
+       "ceiling": "assisted",
+       "configured_mode": "assisted",
+       "correction": false,
+       "correction_of": null,
+       "effective_mode": "assisted",
+       "expires_at": 1760086400,
+       "flow": "login",
+       "match": "exact",
+       "mode_source": "default",
+       "model": "not_called",
+       "seq": 12,
+       "slot": "zip",
+       "source": "dtmf",
+       "tries": 2,
+       "ts": 1760000000,
+       "type": "slot_resolution",
+       "value": "94105"
+      }
+     },
+     "<call>|13": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "factors": [
+        "zip"
+       ],
+       "level": 0,
+       "outcome": "not_verified",
+       "seq": 13,
+       "ts": 1760000000,
+       "type": "verification"
+      }
+     },
+     "<call>|14": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "Sorry, that didn't match our records. Let's try again.",
+       "seq": 14,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|15": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "Please say or enter your five-digit ZIP code. If you can't, press pound.",
+       "seq": 15,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|16": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "factor": "zip",
+       "seq": 16,
+       "ts": 1760000000,
+       "type": "factor_asked"
+      }
+     }
+    }
+   },
+   "turn": "login.assisted.zip_inferred_no#05",
+   "verbs": [
+    {
+     "Gather": [
+      "Say",
+      "Say"
+     ]
+    }
+   ]
+  }
+ ]
+}

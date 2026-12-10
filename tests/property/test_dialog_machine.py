@@ -29,6 +29,7 @@ targets that aren't slots) over generated flows (slot type, sensitivity, ``confi
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import date
 from typing import Any
 
 from hypothesis import given, settings
@@ -46,19 +47,20 @@ from owlbank.slots.dialog import (
     GiveUp,
     IntentSwitch,
     NotAvailable,
-    ReadBackDigits,
+    ReadBack,
     Reask,
     Turn,
     decide,
 )
-from owlbank.slots.validators import validate
+from owlbank.slots.types.base import TypeCtx
+from owlbank.slots.types.registry import REGISTRY
 from owlbank.slots.types import (
     MATCHES,
     SOURCES,
     CollectedSlot,
     OptionView,
     Resolution,
-    SlotDecl,
+    Decl,
 )
 
 KNOWN = (OptionView("red", "OwlBank Red Card", ("red",)),
@@ -79,16 +81,16 @@ _SHAPES: dict[str, tuple[str, int | None]] = {
 def _settings(name: str, sensitive: bool, confirm: str, max_retries: int) -> SlotSettings:
     t, length = _SHAPES[name]
     if t == "digits":
-        decl = SlotDecl("digits", {"length": length}, max_retries=max_retries)
+        decl = Decl("digits", {"length": length}, max_retries=max_retries)
         return SlotSettings(name=name, decl=decl, is_factor=True, sensitive=sensitive,
                             confirm=confirm)  # type: ignore[arg-type]
     if t == "choice":
-        decl = SlotDecl("choice", {"options": [{"value": v} for v in KNOWN_VALUES]},
+        decl = Decl("choice", {"options": [{"value": v} for v in KNOWN_VALUES]},
                         max_retries=max_retries)
         return SlotSettings(name=name, decl=decl, is_factor=False, sensitive=False,
                             confirm=confirm,  # type: ignore[arg-type]
                             options=tuple(OptionDef(v) for v in KNOWN_VALUES))
-    return SlotSettings(name=name, decl=SlotDecl("yes_no", max_retries=max_retries),
+    return SlotSettings(name=name, decl=Decl("yes_no", max_retries=max_retries),
                         is_factor=False, sensitive=False)
 
 
@@ -346,18 +348,18 @@ class DialogMachine(RuleBasedStateMachine):
             assert action.on_file == caller and caller
         if isinstance(action, ConfirmOption):
             assert action.option in caller
-        if isinstance(action, ReadBackDigits):
+        if isinstance(action, ReadBack):
             assert not prev.settings.get(action.slot, prev.slot).sensitive    # 9.3
 
         # A stored or read-back digit value fits its slot exactly.
         stored = None
-        if isinstance(action, (Accept, ReadBackDigits)):
+        if isinstance(action, (Accept, ReadBack)):
             stored = (prev.settings.get(action.slot, prev.slot), action.value)
         elif isinstance(action, ApplyCorrection):
             stored = (prev.settings[action.target], action.value)
-        if stored is not None and stored[0].decl.slot_type == "digits":
+        if stored is not None and stored[0].decl.slot_type in ("digits", "phone"):
             decl, value = stored[0].decl, stored[1]
-            assert validate(decl, value) == value
+            assert REGISTRY[decl.slot_type].validate(value, decl, TypeCtx(lang="en-US", today=date.min))
             assert len(value) == int(decl.constraints["length"])
 
         # Values only for the answered slot or a collected, current, owned, unverified one.
@@ -379,7 +381,8 @@ class DialogMachine(RuleBasedStateMachine):
                     assert nxt.tries.get(k, 0) == prev.tries.get(k, 0), k
         # Two consecutive earlier-flow corrections are an intent switch.
         if earlier and self.last_earlier:
-            assert action == IntentSwitch("earlier_correction"), action
+            assert action == IntentSwitch("earlier_correction", utterance=r.utterance_for_ai,
+                                          collected=tuple(c.name for c in prev.collected)), action
         if isinstance(action, Command) and action.kind == "repeat":
             pass                                                     # not an answer
         else:
@@ -387,7 +390,7 @@ class DialogMachine(RuleBasedStateMachine):
 
         # Questions per slot <= max_retries + 1.
         asked: str | None = None
-        if isinstance(action, (ReadBackDigits, ConfirmOption, Disambiguate, NotAvailable, Reask)):
+        if isinstance(action, (ReadBack, ConfirmOption, Disambiguate, NotAvailable, Reask)):
             asked = action.slot
         elif isinstance(action, ApplyCorrection):
             asked = action.then.slot
@@ -537,7 +540,7 @@ def test_a_corrected_digit_value_follows_the_targets_confirm(
     for r in replies:
         prev = t
         action, t = decide(prev, r, known=(), caller=())
-        if isinstance(action, ReadBackDigits):
+        if isinstance(action, ReadBack):
             assert not sensitive and action.slot == "zip"
         if isinstance(action, ApplyCorrection) and prev.correcting():
             p = prev.pending

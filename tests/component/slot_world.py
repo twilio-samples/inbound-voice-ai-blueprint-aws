@@ -331,17 +331,17 @@ def words_for(digits: str) -> str:
 def answering_turns(monkeypatch: Any) -> list[Any]:
     """Every :class:`~owlbank.slots.Resolution` the front door's ``resolve`` returns, in order (the
     answering turn's ``utterance_for_ai``)."""
-    import lambdas.frontdoor.slotflow as fd_slotflow
+    from owlbank.slots import collector as slot_collector
 
     results: list[Any] = []
-    real = fd_slotflow.resolve
+    real = slot_collector.resolve
 
     def spy(*a: Any, **k: Any) -> Any:
         out = real(*a, **k)
         results.append(out)
         return out
 
-    monkeypatch.setattr(fd_slotflow, "resolve", spy)
+    monkeypatch.setattr(slot_collector, "resolve", spy)
     return results
 
 

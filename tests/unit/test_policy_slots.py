@@ -13,7 +13,7 @@ import pytest
 
 from owlbank.policy import Policy, PolicyError
 from owlbank.slot_policy import OptionDef, ResolutionSettings
-from owlbank.slots.types import SlotDecl
+from owlbank.slots.types import Decl
 from owlbank.store import MemoryStore
 from tests.logutil import text_of
 
@@ -245,8 +245,8 @@ def test_store_refresh_picks_up_a_slot_edit() -> None:
 def test_slot_decl_of_a_factor_equals_the_factor_shape() -> None:
     s = Policy.from_dict(SEED).slot("otp")
     fd = SEED["factors"]["otp"]
-    assert s.decl == SlotDecl(slot_type=fd["slotType"], constraints=fd["constraints"],
-                              label_key=fd["labelKey"], prompt_key=fd["promptKey"],
+    assert s.decl == Decl(slot_type=fd["slotType"], constraints=fd["constraints"],
+                              label_key=fd["labelKey"],
                               max_retries=fd["maxRetries"])
 
 
@@ -256,7 +256,7 @@ def test_slot_decl_of_a_factor_equals_the_factor_shape() -> None:
 def test_seed_card_slot_equals_the_documented_slot() -> None:
     s = Policy.from_dict(SEED).slot("card")
     assert not s.is_factor and s.flow == "confirm"
-    assert s.decl == SlotDecl(slot_type="choice", prompt_key="prompt.card", label_key="label.card", max_retries=2)
+    assert s.decl == Decl(slot_type="choice", label_key="label.card", max_retries=2)
     assert (s.sensitive, s.keypad_only, s.barge_in, s.confirm, s.mode) == (False, False, True, "when_inferred", None)
     assert s.options == (
         OptionDef("red", {"en-US": ("red",), "es-US": ("roja",)}),

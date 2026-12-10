@@ -39,7 +39,7 @@ Events you will use, by area. Events with their own table below are only named h
 
 - **Every request and session:** `invocation_start`; `invocation_end` (`outcome` is `ok`, `degraded` or `error`; `duration_ms`; `result_code`); `invocation_error` (`error_class`, `error_message`, `stack_trace`); `dependency_call` (`dependency`, `operation`, `outcome`, `duration_ms`, `error_class`, `error_code`); `ws_session_start`; `ws_session_end` (`reason`, counts); `turn` (`turn`, `duration_ms`, `stop_reason`, `tools`, token counts).
 - **Escalation:** `escalation_requested` (from the bridge); `escalation` (without Flex, the default: the front door read the briefing and ended the call, `destination` `briefing`; with Flex it enqueued the call and logs `queue=`).
-- **Slot answers:** `factor_answer`, one per slot answer, with `factor`, `input_source` (`dtmf`, `speech` or `none`), `digit_count`, `speech_present`, `result_kind` and `tries`; the other fields are in the `factor_answer` rows of "Slot modes and the resolver". The segment log has the matching `slot_resolution` event. The tables below add fields to it; each row says which.
+- **Slot answers:** `factor_answer`, one per slot answer, with `factor`, `input_source` (`dtmf`, `speech` or `none`), `digit_count`, `speech_present`, `result_kind` and `tries`; the other fields are in the `factor_answer` rows of "Slot modes and the resolver". The segment log has the matching `slot_resolution` event. The tables below add fields to it; each row says which. Right after each `factor_answer` comes its `slot_trace` line (keyed by the same `call_sid`), which says why the answer resolved as it did: `stage` (`keypad`, `parse`, `command`, `resolver`, `early` or `none`), `match`, `model`, `model_kind`, `candidate_count`, the value's shape (`value_chars`, `value_valid`), `correction_target`, `grounding` (`ok`, `digit_not_said`, `option_unknown`, `not_in_utterance`, `type_invalid` or `target_ineligible`), `action` (what the front door did next, such as `accept`, `read_back` or `reask`), and for a resolver turn `latency_ms`, the token counts, `system_text_hash`, `hint_set` (whether the request carried the slot's `resolverHint`) and `hint_sha256` (the hint's hash, never its text). Names, codes, counts and hashes only, never words or values.
 - **Agent text:** `ai_text_suppressed` (the bridge dropped text the model wrote alongside a tool call: `chars` only); `agent_settings` (bridge start-up: `thinking`, `prompt_caching`); `agent_text_release` (bridge start-up: `mode`, `stream` or `message`); `ai_text_spoken_before_tool` (WARNING: the model started a tool call after some of its text had been sent to the caller, `stream` mode only; `chars`, `tool`, `hop`, `turn`, never the text; also counted as `text_before_tool` on the `turn` line); `agent_speech_started` (`turn`, `ms_after_first_text`: Conversation Relay's `agentSpeaking on` came that long after the turn's first chunk was sent; once per turn; with `turn.wait_ms` it splits the caller's wait into the bridge's part and text-to-speech's part).
 - **Conversations:** `extra_conversations_closed` (WARNING: the bridge found more than one ACTIVE Orchestrator conversation for the call and closed the extras).
 - **Masking and hand-off:** `mask_spoken` and `mask_skipped` (latency masking, see "Event reference: masking, silence, keypad and agent loop" below); `handoff_hold` (how long the bridge held a hand-off for its phrase or for text it had already sent: `wait_ms`, `end_mode`, `prefetched`, `source` `mask` after a phrase, else `released_text`, and `basis`, the estimate that set the hold: `watch`, `hop_text` or `phrase`); `prefetch_unused` (the bridge's balance prefetch failed or was late: `cause`); front door `prefetch_used` (`age_s`) and `prefetch_ignored` (`reason`); `step_up_shortcut` (the bridge started a step-up for a tool refused only for the caller's level, with no model call: `tool`, `level`, `min_level`); `caller_words_dropped` (WARNING: words the caller spoke over a read-out could not be sent to the agent because the agent started a hand-off first; `chars` only).
@@ -114,7 +114,7 @@ This section covers the model-assisted slots' per-slot `sensitive`, `keypad_only
 
 **Changing a slot setting.** Console, Slots: one switch per setting; each save writes that field alone with the row's `rev` (409: someone saved first; reload). Turning `sensitive` or `keypad_only` off asks for confirmation, and any change to either is a security change in the audit log (`pk` = `policy#slot#<name>`). The page shows the read-only `acceptSpokenFactors` and an "Effective: keypad only" badge where it forces a factor to the keypad, and warns on every factor that isn't sensitive. It takes effect within 60 s. A reseed keeps the table's values unless run with `--overwrite-slots` ("Prompts and the seed", "What a reseed keeps and overwrites").
 
-**What the AI got for a sensitive slot.** The agent's history in AgentCore Memory shows the answering turn with `[<slot name>]` in place of the answer ("what's my balance? my last four are [ssn4]"). The value itself should appear nowhere: not in AgentCore Memory, the segment log or the logs (a value under 4 characters isn't scrubbed from later log lines; see `sensitive_scrub_skipped`). A non-sensitive slot's words (ZIP in the seed) appear unchanged.
+**What the AI got for a sensitive slot.** The agent's history in AgentCore Memory shows the answering turn with `[<slot name>]` in place of the answer ("what's my balance? my last [ssn4] are [ssn4]": every number word goes, "four" too). The value itself should appear nowhere: not in AgentCore Memory, the segment log or the logs (a value under 4 characters isn't scrubbed from later log lines; see `sensitive_scrub_skipped`). A non-sensitive slot's words (ZIP in the seed) appear unchanged.
 
 ## Slot modes and the resolver
 
@@ -138,6 +138,44 @@ This section covers the model-assisted slots: the `deterministic`, `assisted` an
 | `transcript_redaction_off` | bridge, front door, context API | WARNING: `component`, `decision` `pass_through` | Once per process: the `redaction` setting has `enabled: false`, so no Comprehend call masks AI turns, summaries or the timeline. Sensitive slot values are still replaced and scrubbed. If it shouldn't be off: the console's Redaction view (admins), or `scripts/seed.py --overwrite-redaction` |
 
 **Changing a mode.** Console, Slots: a slot's `mode` and `confirm`, or the `slot_resolution` card (`default_mode`, the flow modes, `resolver_budget_ms`; `generative_enabled` for admins only). Before a mode change is saved, the console shows which flows and slots would then call a model; moving away from `deterministic` is a security change in the audit log (`policy#slot#<name>`, `policy#slot_resolution`). A change applies from the next flow that starts, within 60 s. The ceiling is a deploy setting: `slotModeCeiling` on `OwlBankCompute` and `OwlBankAdmin`.
+
+## Reading `slot_trace` and `resolver_trace.py`
+
+Why did the front door read an answer the way it did? Every answered slot turn writes one `slot_trace` line from the front door, right after its `factor_answer` line, at every stage. It holds names, codes, counts and hashes, never words or values. The fields in order of use:
+
+| Field | Reads as |
+|---|---|
+| `flow`, `use`, `slot`, `effective_mode` | Which question (the slot use, such as `login.ssn4`) and the mode it ran in |
+| `stage` | What decided: `keypad`, `parse` (code read the words, including aliases and ordinals), `command`, `resolver` (the model's proposal was used), `early` (a partial speech result that was already complete) or `none` (nothing gave a value) |
+| `match` | What the answer was: `exact`, `inferred`, `ambiguous`, `none`, `correction`, `intent_switch`, `repeat`, `escalate`, `cancel` or `decline` |
+| `model`, `model_kind` | The resolver call: `not_called`, `ok`, `timeout`, `error`, `refusal`, `malformed` or `ungrounded`, and the kind it proposed |
+| `grounding` | Why a model value was or wasn't accepted: `ok`, `digit_not_said`, `option_unknown`, `not_in_utterance`, `type_invalid` or `target_ineligible` |
+| `value_chars`, `value_valid`, `candidate_count`, `correction_target` | The shape of the value (never the value), the number of candidates, and the earlier slot a correction names |
+| `action` | What the front door did next (`accept`, `read_back`, `reask`, `intent_switch` and the rest) |
+| `latency_ms`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens` | The resolver call; `cache_read_tokens` of 0 on a call after the first means the fixed instructions weren't served from the cache |
+| `system_text_hash`, `hint_set`, `hint_sha256` | The hash of the resolver's system text; whether the request carried a hint and the hint's hash |
+
+Reading it:
+
+- **The caller said it and was asked again.** `stage` `resolver` with `model` `ungrounded` and `grounding` `digit_not_said` or `not_in_utterance`: the model proposed a value the caller's words don't hold as one stretch, and the code refused it. That is the safe outcome for a correction said mid-answer and a defect for a plain answer; compare with the words (below). `model` `timeout`: the resolver budget passed. `error`, `refusal` or `malformed`: the call failed or came back unusable. `stage` `parse` with `action` `reask`: code read the words and the value failed the slot's rules.
+- **A hint isn't taking effect.** `hint_set` false means the request carried no hint for that call's language; `hint_sha256` is the hash of the text sent, to compare with the hash of the text you saved.
+- **The same words resolved differently on two calls.** Different `system_text_hash`: the resolver's system text changed between them (a deploy).
+- **Words went to the agent unexpectedly.** `match` `intent_switch` with `action` `intent_switch`. At a sensitive slot the words reach the agent with number runs masked (solution guide, "Intent switches at a sensitive slot").
+
+`scripts/resolver_trace.py` prints a call's `slot_trace` lines, in time order, as JSON. It only reads the front door's log group (`/owlbank/lambda/frontdoor`, `FilterLogEvents`), so a PowerUser profile is enough:
+
+```
+uv run python scripts/resolver_trace.py <CallSid> --profile <profile>
+uv run python scripts/resolver_trace.py <CallSid> --profile <profile> --hours 2
+```
+
+The counts of lines and of lines with debug content go to stderr. It looks back 24 hours unless `--hours` says otherwise. For words and the model's reply, a dev deploy with `-c slotDebug=true` (production guide, "Troubleshooting slot resolution") adds `debug: true` lines carrying the resolver's request, the caller's words (`debug_utterance`) and the model's reply (`debug_reply`), unredacted. From each such line the script drafts one resolver case in the cases file format; `--out <file>` writes them, and nothing is written without it:
+
+```
+uv run python scripts/resolver_trace.py <CallSid> --profile <profile> --out <scratch file>
+```
+
+A draft has placeholders for you to complete: `expect_kind` `none` (and no `expect_value` or `expect_target`), category `messy`, `should_not_accept` false, and the tag `draft`. Set the expected outcome, the category and the flag, remove the tag, replace any real number in the words with a fictional one (the script warns about a long number outside the fictional ranges), then copy the case into `data/resolver_cases.json` and rerun the suite (production guide, "The resolver suite"). `--out` refuses a path inside `data/`, since drafts hold the caller's own words. To end a debug session, deploy `OwlBankCompute` again without `slotDebug`: the setting doesn't carry over.
 
 ## The Bedrock logging alarm
 
@@ -289,7 +327,8 @@ A phrase's wording or a tool's pool is catalog text: the console's Prompts view,
 
 | Stored setting | A reseed | Overwrite with |
 |---|---|---|
-| Slot items (the Slots view) | Keeps the table's values | `--overwrite-slots` |
+| Slot items (the Slots view) | Keeps the table's values, except `resolverHint`, `resolverExamples` and `resolverTypeExamples`, which it always writes from `data/policy.json` (a console edit of one is replaced, and the dry run lists it) | `--overwrite-slots` (every field) |
+| Slot uses (`use#<id>` items, `slotUses` in `data/policy.json`) | Rewrites them from `data/` | n/a |
 | Masking values (`scripts/masking.py`, the Masking view) | Keeps the table's values | `--overwrite-masking` |
 | The `redaction` item | Keeps it and prints each field that differs from `data/policy.json` | `--overwrite-redaction` (logged at WARNING, `outcome` `overwrite`; check the dry run first) |
 | Catalog prompts | Keeps those edited in the console; see below | `--overwrite-prompts` |

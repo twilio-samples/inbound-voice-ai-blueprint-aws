@@ -2,8 +2,8 @@
 
 The fixed cases, plus the rules' edges: a run of 2 or more number tokens,
 or one that supplied digits of the value (``value_runs``), or one that doesn't read, becomes
-``[<slot name>]``; with a value but no located runs (a keypad answer with speech) every one-token
-run whose digit occurs in the value does too (fallback); a ``yes_no`` or ``choice`` span becomes
+``[<slot name>]``; with a value, located runs or not, every one-token run does too, whatever its
+digit (an abandoned attempt's single digits, or a keypad answer with speech); a ``yes_no`` or ``choice`` span becomes
 the token, and with no span the whole utterance does; the value itself is replaced wherever it
 occurs; adjacent tokens collapse to one.
 """
@@ -11,23 +11,24 @@ occurs; adjacent tokens collapse to one.
 from __future__ import annotations
 
 import unicodedata
+from datetime import date
 
 import pytest
 
 from owlbank.sensitive import placeholder_text
 from owlbank.slot_policy import SlotSettings
 from owlbank.slots import number_runs
-from owlbank.slots.types import SlotDecl
+from owlbank.slots.types import Decl
 
-SSN4 = SlotSettings(name="ssn4", decl=SlotDecl("digits", {"length": 4}), is_factor=True,
+SSN4 = SlotSettings(name="ssn4", decl=Decl("digits", {"length": 4}), is_factor=True,
                     sensitive=True)
-ZIP = SlotSettings(name="zip", decl=SlotDecl("digits", {"length": 5}), is_factor=True,
+ZIP = SlotSettings(name="zip", decl=Decl("digits", {"length": 5}), is_factor=True,
                    sensitive=True)
-YES_NO = SlotSettings(name="yes_no", decl=SlotDecl("yes_no"), is_factor=False, sensitive=True,
+YES_NO = SlotSettings(name="yes_no", decl=Decl("yes_no"), is_factor=False, sensitive=True,
                       flow="confirm")
 ACCOUNT = SlotSettings(
     name="account",
-    decl=SlotDecl("choice", {"options": [{"value": "savings", "labelKey": "label.savings"},
+    decl=Decl("choice", {"options": [{"value": "savings", "labelKey": "label.savings"},
                                          {"value": "checking", "labelKey": "label.checking"}]}),
     is_factor=False, sensitive=True, flow="confirm")
 
@@ -43,10 +44,12 @@ def _run_index(text: str, piece: str) -> int:
 
 # --------------------------------------------------------------------------- phase 1
 
-def test_lone_word_that_supplied_nothing_is_kept() -> None:
-    text = "yes my last four are 1234"
-    assert placeholder_text(text, SSN4, "1234", value_runs=[_run_index(text, "1234")]) \
-        == "yes my last four are [ssn4]"
+@pytest.mark.parametrize("value", ["1234", "1235"])
+def test_a_lone_word_is_hidden_whatever_its_digit(value: str) -> None:
+    # Hiding "four" only when 4 is in the value would tell the agent whether it is.
+    text = f"yes my last four are {value}"
+    assert placeholder_text(text, SSN4, value, value_runs=[_run_index(text, value)]) \
+        == "yes my last [ssn4] are [ssn4]"
 
 
 def test_value_split_across_two_runs() -> None:
@@ -76,18 +79,19 @@ def test_keypad_value_with_speech_uses_the_fallback() -> None:
     assert placeholder_text("four", SSN4, "1234") == "[ssn4]"
 
 
-def test_fallback_keeps_a_lone_word_whose_digit_is_not_in_the_value() -> None:
-    assert placeholder_text("my last four", SSN4, "1235") == "my last four"
+def test_fallback_hides_a_lone_word_whose_digit_is_not_in_the_value() -> None:
+    assert placeholder_text("my last four", SSN4, "1235") == "my last [ssn4]"
     assert placeholder_text("my last four", SSN4, "1234") == "my last [ssn4]"
 
 
-def test_spanish_lone_o_and_una_survive() -> None:
-    # A lone "o" (English zero) or "una" stays unless it supplied a digit of the value.
+def test_spanish_lone_o_and_una_survive_only_with_no_value() -> None:
+    # A lone "o" (English zero) or "una" stays when there is no value; with one, every lone
+    # number word goes, these too, so what is hidden never depends on the value.
     text = "quiero una tarjeta o la otra"
     assert placeholder_text(text, SSN4, None) == text
     located = "quiero una tarjeta o la otra, son 5678"
     assert placeholder_text(located, SSN4, "5678", value_runs=[_run_index(located, "5678")]) \
-        == "quiero una tarjeta o la otra, son [ssn4]"
+        == "quiero [ssn4] tarjeta [ssn4] la otra, son [ssn4]"
 
 
 def test_spanish_three_token_run_is_replaced() -> None:
@@ -150,7 +154,7 @@ def test_tokens_separated_by_a_word_do_not_collapse() -> None:
 
 
 def test_value_runs_out_of_range_are_ignored() -> None:
-    assert placeholder_text("four", SSN4, "1234", value_runs=[7]) == "four"
+    assert placeholder_text("four", SSN4, None, value_runs=[7]) == "four"
 
 
 def test_empty_and_runless_text() -> None:
@@ -166,7 +170,7 @@ def test_text_is_nfc_and_span_indexes_the_nfc_text() -> None:
 
 
 def test_slot_name_is_the_token() -> None:
-    otp = SlotSettings(name="otp", decl=SlotDecl("digits", {"length": 6}), is_factor=True,
+    otp = SlotSettings(name="otp", decl=Decl("digits", {"length": 6}), is_factor=True,
                        sensitive=True)
     assert placeholder_text("it's 482 913", otp, "482913", value_runs=[0]) == "it's [otp]"
 
@@ -174,11 +178,12 @@ def test_slot_name_is_the_token() -> None:
 def test_a_mixed_language_run_the_value_came_from_is_still_cut() -> None:
     """A property test found that "four 0 0 0 cero" reads as no digits over en+es, but the
     located parse points at it, and the placeholder cuts it (rule 1, fail closed)."""
-    from owlbank.slots.validators import parse_speech_located
+    from owlbank.slots.types.base import TypeCtx
+    from owlbank.slots.types.registry import REGISTRY
 
     speech = "four 0 0 0 cero"
-    got = parse_speech_located(SSN4.decl, speech, "en-US")
-    assert got.value is not None and got.value_runs == (0,)
+    got = REGISTRY["digits"].parse_speech(speech, SSN4.decl, TypeCtx(lang="en-US", today=date.min))
+    assert got is not None and got.value_runs == (0,)
     assert number_runs(speech, ("en", "es"))[0].digits is None
     assert placeholder_text(speech, SSN4, got.value, value_runs=got.value_runs) == "[ssn4]"
 
@@ -199,3 +204,14 @@ def test_every_run_cuts_single_digits_split_by_filler(speech: str) -> None:
 def test_every_run_off_keeps_the_existing_rule() -> None:
     speech = "the first is one and then two and then three and four"
     assert "one" in placeholder_text(speech, SSN4, None)
+
+
+def test_single_digits_of_an_abandoned_attempt_are_hidden_too() -> None:
+    from owlbank.slots.grounding import grounded_runs
+
+    speech = "one then two then three then four. no wait. one then two then three then five"
+    runs = grounded_runs("1235", speech, lang="en-US")
+    assert runs is not None
+    assert placeholder_text(speech, SSN4, "1235", value_runs=runs) == (
+        "[ssn4] then [ssn4] then [ssn4] then [ssn4]. no wait. "
+        "[ssn4] then [ssn4] then [ssn4] then [ssn4]")

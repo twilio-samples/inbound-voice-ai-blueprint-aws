@@ -62,7 +62,7 @@ from tests.component.test_bridge_fakes import (
 )
 from tests.component.test_web_activity_bridge import activity
 from tests.logutil import fields, lines
-from tests.strands_fakes import Call, FakeModel, client_error, text_msg, tool_msg
+from tests.strands_fakes import STALL_CLOCK, Call, FakeModel, client_error, text_msg, tool_msg
 
 IDS = ("us.anthropic.claude-haiku-5-5", "us.anthropic.claude-haiku-4-5", "us.anthropic.claude-sonnet-5-5")
 KEYS = {m: agent_prompt.model_key(m) for m in IDS}
@@ -116,7 +116,7 @@ class PromptModel(FakeModel):
         b = self.behaviours.pop(0) if self.behaviours else "text"
         self.log.append((self.model_id, b))
         if b == "hang":
-            await asyncio.sleep(30)
+            await STALL_CLOCK.stall(30)
         if b == "hard":
             raise client_error("ThrottlingException")
         chunks = (tool_msg(("list_recent_transactions", {"account": "checking"})) if b == "tool"
@@ -154,7 +154,7 @@ def rig_for(ids: Sequence[str], fakes: dict[str, PromptModel], *, marks: Sequenc
         StrandsSettings(models=tuple(ModelEntry(id=m, **SHAPES[m]) for m in ids),  # type: ignore[arg-type]
                         region="us-east-1"),
         model_factory=lambda one, _sid: fakes[one.primary.id],
-        failover_state=failover_state(ids, marks or ["healthy"] * len(ids)))
+        failover_state=failover_state(ids, marks or ["healthy"] * len(ids)), guard_clock=STALL_CLOCK)
     rig.bridge._agent = client  # noqa: SLF001 - the real client, over the fake models
     write_call_state(rig.store, language=language)
     return rig

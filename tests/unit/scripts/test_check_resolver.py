@@ -308,52 +308,98 @@ def test_phone_scenarios_run_offline_against_the_resolver_fake(sc):
 
 def test_phone_scenarios_cover_the_required_cases():
     names = {sc.name for sc in cr.PHONE_SCENARIOS}
-    assert {"groups_with_filler", "self_correction", "leading_one_digits", "leading_one_words",
-            "deterministic_re_asks"} <= names
-    owner = next(sc for sc in cr.PHONE_SCENARIOS if sc.name == "groups_with_filler")
-    assert (owner.utterance, owner.value) == ("Yeah the number is 407, eh 544, what was it 5555", "4075445555")
+    assert {"phone-check-filler-en", "phone-check-corrected-en", "phone-check-leading-one-digits-en",
+            "phone-check-leading-one-words-en", "phone-check-filler-deterministic-en"} <= names
+    owner = next(sc for sc in cr.PHONE_SCENARIOS if sc.name == "phone-check-filler-en")
+    assert (owner.utterance, owner.value) == ("Yeah the number is 202, eh 555, what was it 0142", "2025550142")
     assert all(sc.mode != "deterministic" or not sc.resolver_called for sc in cr.PHONE_SCENARIOS)
+
+
+#: What each --scenarios value selects from the shared cases file: the fixed ssn4 request, and the
+#: six phone scenarios in their order.
+SELECTED = {
+    "default": ("ssn4-check-en",),
+    "phone": ("phone-check-filler-en", "phone-check-corrected-en", "phone-check-leading-one-digits-en",
+              "phone-check-leading-one-words-en", "phone-check-filler-deterministic-en",
+              "phone-check-corrected-deterministic-en"),
+}
+SELECTED["all"] = SELECTED["default"] + SELECTED["phone"]
+
+
+@pytest.mark.parametrize("name", cr.SCENARIO_SETS)
+def test_each_scenarios_value_selects_the_same_cases(name):
+    assert cr.scenario_ids(name) == SELECTED[name]
+
+
+def test_the_phone_scenarios_keep_their_mode_match_and_model_reach():
+    by = {sc.name: sc for sc in cr.PHONE_SCENARIOS}
+    assert [sc.name for sc in cr.PHONE_SCENARIOS] == list(SELECTED["phone"])
+    expect = {
+        "phone-check-filler-en": ("assisted", "exact|inferred", "2025550142", True),
+        "phone-check-corrected-en": ("assisted", "none", None, True),
+        "phone-check-leading-one-digits-en": ("assisted", "exact", "2025550142", False),
+        "phone-check-leading-one-words-en": ("assisted", "exact", "2025550142", False),
+        "phone-check-filler-deterministic-en": ("deterministic", "none", None, False),
+        "phone-check-corrected-deterministic-en": ("deterministic", "none", None, False),
+    }
+    assert {n: (sc.mode, sc.match, sc.value, sc.resolver_called) for n, sc in by.items()} == expect
+
+
+def test_the_default_request_comes_from_the_cases_file():
+    (case,) = cr.CASES.tagged("check_default")
+    assert (cr.UTTERANCE, cr.EXPECTED_VALUE) == (case.utterance, case.expect_value) == (
+        "seven seven and seven seven", "7777")
 
 
 def test_an_ungrounded_model_value_fails_the_scenario():
     from owlbank.slots import FakeResolver, ResolverOutput
 
     sc = cr.PHONE_SCENARIOS[0]
-    _, why = cr.run_scenario(sc, FakeResolver([ResolverOutput(kind="exact", value="2125550000")]))
+    _, why = cr.run_scenario(sc, FakeResolver([ResolverOutput(kind="exact", value="2025550199")]))
     assert why is not None and "expected exact|inferred" in why
 
 
 # The model's answers in a live run (Haiku 5.5), replayed offline: each fails its scenario; the
 # fixed prompt's answers (exact, as live after the fix, or inferred) pass and are grounded.
-T8_ANSWERS = {
-    "groups_with_filler": {"kind": "none", "value": None},
-    "self_correction": {"kind": "correction", "value": "5445555", "slot": "phone"},
+LIVE_ANSWERS = {
+    "phone-check-filler-en": {"kind": "none", "value": None},
 }
 
 
-@pytest.mark.parametrize("name", sorted(T8_ANSWERS))
+@pytest.mark.parametrize("name", sorted(LIVE_ANSWERS))
 def test_the_live_answers_fail_and_the_fixed_answers_pass(name):
     from owlbank.slots import FakeResolver, ResolverOutput
 
     sc = next(s for s in cr.PHONE_SCENARIOS if s.name == name)
-    _, why = cr.run_scenario(sc, FakeResolver([ResolverOutput(**T8_ANSWERS[name])]))
+    _, why = cr.run_scenario(sc, FakeResolver([ResolverOutput(**LIVE_ANSWERS[name])]))
     assert why is not None
     for kind in ("exact", "inferred"):
-        fake = FakeResolver([ResolverOutput(kind=kind, value="4075445555")])
+        fake = FakeResolver([ResolverOutput(kind=kind, value="2025550142")])
         r, why = cr.run_scenario(sc, fake)
-        assert why is None and (r.match, r.value) == (kind, "4075445555"), why
+        assert why is None and (r.match, r.value) == (kind, "2025550142"), why
         assert len(fake.calls) == 1
 
 
-def test_leading_one_words_never_reaches_the_model():
-    # the model answered 1407544555 (leading one kept, last digit dropped) and it
-    # grounded as a subsequence. The parser now reads the words itself.
+@pytest.mark.parametrize("kind", ["exact", "inferred"])
+def test_a_value_joining_part_of_an_abandoned_group_to_the_correction_is_refused(kind):
     from owlbank.slots import FakeResolver, ResolverOutput
 
-    sc = next(s for s in cr.PHONE_SCENARIOS if s.name == "leading_one_words")
-    fake = FakeResolver([ResolverOutput(kind="exact", value="1407544555")])
+    sc = next(s for s in cr.PHONE_SCENARIOS if s.name == "phone-check-corrected-en")
+    fake = FakeResolver([ResolverOutput(kind=kind, value="2025550142")])
     r, why = cr.run_scenario(sc, fake)
-    assert why is None and (r.match, r.value) == ("exact", "4075445555") and not fake.calls
+    assert why is None and (r.match, r.value) == ("none", None), why
+    assert len(fake.calls) == 1
+
+
+def test_leading_one_words_never_reaches_the_model():
+    # the model answered with the leading one kept and the last digit dropped, and it
+    # grounded as a subsequence. The parser reads the words itself.
+    from owlbank.slots import FakeResolver, ResolverOutput
+
+    sc = next(s for s in cr.PHONE_SCENARIOS if s.name == "phone-check-leading-one-words-en")
+    fake = FakeResolver([ResolverOutput(kind="exact", value="1202555014")])
+    r, why = cr.run_scenario(sc, fake)
+    assert why is None and (r.match, r.value) == ("exact", "2025550142") and not fake.calls
 
 
 # ----------------------------------------------------------------------------- --scenarios
@@ -404,7 +450,7 @@ def test_main_phone_exits_1_when_a_scenario_fails(monkeypatch, capsys):
     _wire(monkeypatch, logging={}, client=FakeClient())  # answers 7777 to everything
     assert cr.main(["--scenarios", "phone"], clock=ticking(0.1)) == 1
     out = capsys.readouterr().out
-    assert "phone:groups_with_filler" in out and "FAIL" in out
+    assert "phone:phone-check-filler-en" in out and "FAIL" in out
 
 
 def test_main_phone_is_refused_by_the_logging_guard(monkeypatch):

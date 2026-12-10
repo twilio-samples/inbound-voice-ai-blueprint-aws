@@ -8,16 +8,24 @@ setting loads as ``true``, fail closed), and ``slot_resolution`` with
 :func:`~owlbank.slot_policy.load_slot_resolution`. It reports the effective keypad-only from
 :func:`~owlbank.slot_policy.gather_input` with the deployment's ``acceptSpokenFactors``, and each
 slot's configured and effective mode per flow from :func:`owlbank.slots.modes.mode_decision` with
-the deployment's ceiling (``OWLBANK_SLOT_MODE_CEILING``), the front door's own function. A ``PUT``
-is checked by :func:`~owlbank.slot_policy.parse_slot` or
-:func:`~owlbank.slot_policy.parse_slot_resolution` (strict) over the whole new item, plus, for a
-choice slot, :func:`~owlbank.slot_policy.alias_conflicts` against the catalog's spoken names and
-the rule that every ``option.<slot>.<value>`` key has a text in every catalog language.
+the deployment's ceiling (``OWLBANK_SLOT_MODE_CEILING``), the front door's own function. It also
+lists every registered slot type (:func:`type_list`), so the console holds no type names. A ``PUT``
+to a slot is checked by :func:`~owlbank.slot_policy.check` over the whole new item, with the
+catalog's languages and, for a slot whose type declares its options, its spoken names (every
+``option.<slot>.<value>`` key needs a text in every catalog language, and no spoken name or alias
+may belong to two options); an invalid item is a 400 naming the first issue (``field``,
+``message``) and listing every issue (``issues``). ``PUT /slots/resolution`` is checked by
+:func:`~owlbank.slot_policy.parse_slot_resolution` (strict).
 
 **Writes** are one transaction of the item (``rev + 1``, conditional on the ``rev`` read) and its
 audit entry, as the tool routes do (:mod:`.config_routes`). ``PUT /slots/{name}`` accepts
-``sensitive``, ``keypad_only``, ``barge_in``, ``mode`` (``null`` = inherit), ``confirm`` and
-``options`` (``null`` = none); a setting absent from the stored item is written with the value it
+``sensitive``, ``keypad_only``, ``barge_in``, ``mode`` (``null`` = inherit), ``confirm``,
+``options`` (``null`` = none) and the resolver texts ``resolverHint``, ``resolverExamples`` and
+``resolverTypeExamples`` (``null`` = none, none, ``true``), checked by ``check`` with the catalog's
+languages (a hint over 300 characters or with four digits in a row, an example whose answer the
+slot's type refuses: a 400 naming ``slot#<name>.resolverHint.<lang>`` and the like). A resolver
+text edit answers ``needs_revalidation``; a slot's resolver texts are written from the seed file by
+every seed, so a run-time edit lasts only until the next reseed (see :mod:`.slot_use_routes`); a setting absent from the stored item is written with the value it
 loaded as, so a write never changes a setting it wasn't sent. ``PUT /slots/resolution`` accepts
 ``default_mode``, ``flows``, ``resolver_budget_ms`` and ``generative_enabled``; the API refuses
 ``generative_enabled`` from anyone but an ``admin`` (:mod:`.app`), and its audit entry
@@ -54,12 +62,15 @@ from owlbank.slot_policy import (
     PHASE2_FIELDS,
     RESOLUTION_FIELDS,
     RESOLUTION_ITEM,
+    RESOLVER_FIELDS,
     SETTING_FIELDS,
+    CatalogView,
     Mode,
     ResolutionSettings,
     SlotPolicyError,
     SlotSettings,
-    alias_conflicts,
+    check,
+    declares_options,
     gather_input,
     load_slot,
     load_slot_resolution,
@@ -67,22 +78,25 @@ from owlbank.slot_policy import (
     parse_slot_resolution,
 )
 from owlbank.slots.modes import INVALID, ModeDecision, mode_decision, slot_flows
+from owlbank.slots.types.registry import REGISTRY
 from owlbank.store import Expect, Store, TransactionCancelled, TxPut
 
 from . import audit
 from .audit import AuditClock
 from .config import TAKES_EFFECT_S
-from .config_routes import OPTION_PREFIX, _only_keys, _rev, _rev_of_body, spoken_names
+from .config_routes import _only_keys, _rev, _rev_of_body, spoken_names
 from .http import ApiError, Caller
+from .slot_use_routes import REVALIDATION, read_summaries
 
 log = logging.getLogger(__name__)
 
 REV = policy_mod.REV_ATTR
 _SLOT_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 #: Every field ``PUT /slots/{name}`` may send (besides ``rev``) and the audit diffs.
-SLOT_FIELDS: tuple[str, ...] = (*SETTING_FIELDS, *PHASE2_FIELDS)
-#: Fields whose ``null`` removes them from the item (inherit the mode; no options).
-_NULLABLE: tuple[str, ...] = ("mode", "options")
+SLOT_FIELDS: tuple[str, ...] = (*SETTING_FIELDS, *PHASE2_FIELDS, *RESOLVER_FIELDS)
+#: Fields whose ``null`` removes them from the item (inherit the mode; no options; no hint, no
+#: examples of the slot's own; ``resolverTypeExamples`` back to its default, ``true``).
+_NULLABLE: tuple[str, ...] = ("mode", "options", "resolverHint", "resolverExamples", "resolverTypeExamples")
 
 #: The warning texts.
 WARNINGS: Mapping[str, str] = {
@@ -149,6 +163,13 @@ def decisions(s: SlotSettings, slot_problems: Iterable[SlotPolicyError], res: Re
         out[flow] = mode_decision(s, res, flow, ceiling, raw_mode=raw_mode, raw_flow_mode=raw_flow,
                                   raw_default=raw_default)
     return out
+
+
+def type_list() -> list[dict[str, Any]]:
+    """Every registered slot type, in registry order, with what the console needs to know about
+    it: whether its slots declare their own options, and the constraint names it accepts."""
+    return [{"name": name, "options": declares_options(t), "constraints": list(t.constraint_keys)}
+            for name, t in REGISTRY.items()]
 
 
 def _flow_configured(r: ResolutionSettings) -> dict[str, Mode]:
@@ -227,7 +248,8 @@ class SlotRoutes:
 
     def _options_view(self, settings: SlotSettings, cmeta: Mapping[str, Any] | None
                       ) -> list[dict[str, Any]] | None:
-        if settings.decl.slot_type != "choice":
+        t = REGISTRY.get(settings.decl.slot_type)
+        if t is None or not declares_options(t):
             return None
         langs = self._langs(cmeta)
         names = self.spoken_names(settings.name, [o.value for o in settings.options], cmeta)
@@ -237,13 +259,17 @@ class SlotRoutes:
                 for o in settings.options]
 
     def _view(self, name: str, settings: SlotSettings | None, problems: list[SlotPolicyError],
-              rev: int, res: _Resolution, cmeta: Mapping[str, Any] | None) -> dict[str, Any]:
+              rev: int, res: _Resolution, cmeta: Mapping[str, Any] | None,
+              uses: Sequence[Mapping[str, Any]] | None = None) -> dict[str, Any]:
+        """``uses``: :func:`~.slot_use_routes.read_summaries` of the policy (the slot's own are
+        listed in the view)."""
         view: dict[str, Any] = {
             "name": name, "rev": rev, "loaded": settings is not None,
             "problems": [str(p) for p in problems],
             "type": None, "sensitive": None, "keypad_only": None, "barge_in": None,
             "maxRetries": None, "is_factor": None, "effective_keypad_only": None, "flow": None,
             "mode": None, "confirm": None, "options": None, "modes": {},
+            "resolverHint": {}, "resolverExamples": {}, "resolverTypeExamples": True, "uses": [],
             "warnings": [],
         }
         if settings is None:
@@ -256,6 +282,11 @@ class SlotRoutes:
                     effective_keypad_only=g.keypad_only, flow=settings.flow,
                     mode=settings.mode, confirm=settings.confirm,
                     options=self._options_view(settings, cmeta),
+                    resolverHint=dict(settings.resolver_hint),
+                    resolverExamples={lang: [e.to_doc() for e in exs]
+                                      for lang, exs in settings.resolver_examples.items()},
+                    resolverTypeExamples=settings.resolver_type_examples,
+                    uses=[dict(u) for u in (uses or ()) if u.get("slot") == name],
                     modes={f: d.to_doc() for f, d in modes.items()},
                     warnings=self._state_warnings(settings))
         return view
@@ -271,7 +302,8 @@ class SlotRoutes:
     def _current_view(self, name: str, meta: Mapping[str, Any]) -> dict[str, Any]:
         item = self._item(name, meta)
         settings, problems = self._load(name, item, meta)
-        return self._view(name, settings, problems, _rev(item), self._resolution(), self._catalog_meta())
+        return self._view(name, settings, problems, _rev(item), self._resolution(), self._catalog_meta(),
+                          read_summaries(self.store, meta))
 
     def _last_generative_set(self) -> dict[str, Any] | None:
         """Who last changed ``generative_enabled`` and when, from the audit log."""
@@ -295,49 +327,48 @@ class SlotRoutes:
     def list_slots(self) -> dict[str, Any]:
         meta = self._meta()
         res, cmeta = self._resolution(), self._catalog_meta()
+        uses = read_summaries(self.store, meta)
         slots = []
         for name in self._names(meta):
             item = self._item(name, meta)
             settings, problems = self._load(name, item, meta)
-            slots.append(self._view(name, settings, problems, _rev(item), res, cmeta))
+            slots.append(self._view(name, settings, problems, _rev(item), res, cmeta, uses))
         return {"acceptSpokenFactors": self.accept_spoken_factors, "ceiling": self.ceiling,
-                "languages": list(self._langs(cmeta)),
+                "languages": list(self._langs(cmeta)), "types": type_list(),
                 "slot_resolution": self._resolution_view(res),
                 "slots": slots, "takes_effect_s": TAKES_EFFECT_S}
 
     # ------------------------------------------------------------------ validation
 
-    def _check_options(self, name: str, new: SlotSettings, cmeta: Mapping[str, Any] | None,
-                       override: Mapping[tuple[str, str], str] | None = None) -> None:
-        """Every option has a spoken name in every catalog language, and no spoken name or alias
-        belongs to two options in one language."""
-        if new.decl.slot_type != "choice" or not new.options:
-            return
+    def _catalog_view(self, name: str, meta: Mapping[str, Any], new_raw: Mapping[str, Any],
+                      cmeta: Mapping[str, Any] | None) -> CatalogView:
+        """The catalog as :func:`~owlbank.slot_policy.check` reads it for a write: the languages and,
+        for a slot whose type declares its options, each proposed option's spoken names (so a
+        missing ``option.<slot>.<value>`` text or a spoken name equal to another option's alias is
+        an issue). 503 when such a slot has options and the catalog has no meta item."""
+        langs = self._langs(cmeta)
+        shape = self._factors(meta).get(name) or new_raw
+        slot_type = shape.get("slotType") if isinstance(shape, Mapping) else None
+        t = REGISTRY.get(slot_type) if isinstance(slot_type, str) else None
+        options = new_raw.get("options")
+        if t is None or not declares_options(t) or not isinstance(options, list) or not options:
+            return CatalogView(langs=langs or None)
         if cmeta is None:
             raise ApiError(503, "not_seeded", "the catalog table has no meta item")
-        langs = self._langs(cmeta)
-        names = self.spoken_names(name, [o.value for o in new.options], cmeta, override)
-        for i, o in enumerate(new.options):
-            for lang in langs:
-                if lang not in names[o.value]:
-                    raise ApiError(400, "invalid",
-                                   f"the catalog has no {OPTION_PREFIX}{name}.{o.value} text in "
-                                   f"{lang}; add it first (PUT /prompts/{OPTION_PREFIX}{name}.{o.value})",
-                                   field=f"slot#{name}.options[{i}].value")
-        conflicts = alias_conflicts(new.options, names, langs)
-        if conflicts:
-            c = conflicts[0]
-            raise ApiError(400, "invalid", "a spoken name or alias belongs to more than one option "
-                                           f"({', '.join(c.options)})",
-                           field=f"slot#{name}.options.aliases.{c.lang}")
+        values = [o["value"] for o in options
+                  if isinstance(o, Mapping) and isinstance(o.get("value"), str) and o["value"]]
+        return CatalogView(langs=langs or None, spoken_names=self.spoken_names(name, values, cmeta))
 
     def _proposed_slot(self, name: str, meta: Mapping[str, Any], item: Mapping[str, Any] | None,
-                       updates: Mapping[str, Any], langs: Sequence[str] | None
+                       updates: Mapping[str, Any], langs: Sequence[str] | None,
+                       cmeta: Mapping[str, Any] | None = None, *, with_catalog: bool = False,
                        ) -> tuple[SlotSettings | None, list[SlotPolicyError], dict[str, Any],
                                   dict[str, Any], SlotSettings]:
         """``(loaded, problems, old_cmp, new_raw, new)``: the slot as loaded and its problems, the
         old item with absent settings filled with the values they loaded as, the new item, and the
-        new item parsed strictly."""
+        new item parsed strictly. An invalid new item is a 400 naming the first issue and listing
+        every issue (``issues``); ``with_catalog`` also checks the options against the catalog's
+        spoken names."""
         factor_def = self._factors(meta).get(name)
         old_raw = _raw(item) or {}
         loaded, problems = self._load(name, item, meta)
@@ -349,10 +380,13 @@ class SlotRoutes:
         for f in _NULLABLE:
             if f in new_raw and new_raw[f] is None:
                 del new_raw[f]
-        try:
-            new = parse_slot(name, new_raw, factor_def=factor_def, langs=langs or None)
-        except SlotPolicyError as exc:
-            raise ApiError(400, "invalid", exc.message, field=exc.field) from None
+        catalog = (self._catalog_view(name, meta, new_raw, cmeta) if with_catalog
+                   else CatalogView(langs=tuple(langs) if langs else None))
+        issues = check(new_raw, item=f"slot#{name}", factor_def=factor_def, registry=REGISTRY, catalog=catalog)
+        if issues:
+            raise ApiError(400, "invalid", issues[0].message, field=issues[0].field,
+                           extra={"issues": [i.to_doc() for i in issues]})
+        new = parse_slot(name, new_raw, factor_def=factor_def, langs=langs or None)
         return loaded, problems, old_cmp, new_raw, new
 
     def _slot_target(self, name: str, meta: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -403,14 +437,14 @@ class SlotRoutes:
             raise self._conflict(name, meta)
         cmeta = self._catalog_meta()
         loaded, loaded_problems, old_cmp, new_raw, new = self._proposed_slot(
-            name, meta, item, updates, self._langs(cmeta))
-        self._check_options(name, new, cmeta)
+            name, meta, item, updates, self._langs(cmeta), cmeta, with_catalog=True)
         res = self._resolution()
+        uses = read_summaries(self.store, meta)
 
         changes = audit.diff(old_cmp, new_raw, SLOT_FIELDS)
         if not changes:
-            return {"changed": False, "slot": self._view(name, new, [], rev, res, cmeta),
-                    "warnings": self._state_warnings(new)}
+            return {"changed": False, "slot": self._view(name, new, [], rev, res, cmeta, uses),
+                    "warnings": self._state_warnings(new), "needs_revalidation": False}
         security_change = any(c["field"] in audit.SECURITY_FIELDS for c in changes)
         new_rev = rev + 1
         new_item = {"pk": f"slot#{name}", **new_raw, REV: new_rev}
@@ -441,7 +475,10 @@ class SlotRoutes:
         warnings += self._state_warnings(new)
         return {"changed": True, "audit": {"pk": entry["pk"], "sk": entry["sk"]},
                 "takes_effect_s": TAKES_EFFECT_S, "security_change": security_change,
-                "slot": self._view(name, new, [], new_rev, res, cmeta), "warnings": warnings}
+                "slot": self._view(name, new, [], new_rev, res, cmeta, uses), "warnings": warnings,
+                # Resolver text is hashed by the validation record: an edit needs a suite run.
+                "needs_revalidation": any(c["field"] in RESOLVER_FIELDS for c in changes),
+                "revalidation": dict(REVALIDATION)}
 
     def _conflict(self, name: str, meta: Mapping[str, Any]) -> ApiError:
         return ApiError(409, "conflict", "the slot changed since it was read",

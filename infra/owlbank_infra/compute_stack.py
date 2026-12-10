@@ -207,6 +207,8 @@ MEMORY_MB = {"runtime_warmer": 256, model_failover.POLLER: model_failover.POLLER
 RELAY_PARAMETER_ENV = "OWLBANK_RELAY_PARAMETER"
 #: The deploy-time slot-mode ceiling (``slotModeCeiling``), on the front door and ``admin_api``.
 SLOT_MODE_CEILING_ENV = "OWLBANK_SLOT_MODE_CEILING"
+#: Debug content in the front door's ``slot_trace`` lines (``slotDebug``, dev only).
+SLOT_DEBUG_ENV = "OWLBANK_SLOT_DEBUG"
 #: Segment traits: the trait groups (front door and auth service) and the Twilio Memory store
 #: (auth service).
 MEMORY_TRAIT_GROUPS_ENV = "OWLBANK_MEMORY_TRAIT_GROUPS"
@@ -390,6 +392,11 @@ class ComputeStack(Stack):
         # is the PiiRedactor's, granted just below; no new permission).
         fd.add_environment("OWLBANK_SPEECH_LOG", cfg.speech_log)
         fd.add_environment("OWLBANK_SPEECH_LOG_REDACTION", cfg.speech_log_redaction)
+        if cfg.slot_debug:
+            # Debug content in slot_trace (config refuses it outside dev). The stage goes with it, as
+            # the front door acts on the flag only at dev. Absent, the template is unchanged.
+            fd.add_environment(SLOT_DEBUG_ENV, "1")
+            fd.add_environment("OWLBANK_STAGE", cfg.stage)
         grant_pii_detect(fd)  # PiiRedactor (Comprehend)
         # The screen-pop timeline's prompts are redacted at read time.
         grant_pii_detect(self.functions["context_api"])

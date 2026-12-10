@@ -1,0 +1,2696 @@
+{
+  "_notes": "Fictional slot answers shared by the live resolver suite, the slot model bench and the deploy check. Numbers are fictional only (+1 202 555 01xx, 555-01xx). Thresholds come from the baseline of 2026-12-09 (data/resolver_baseline.json, commit b9d8f53, Haiku 5.5, 3 repeats): min_correct is each category's correct rate less one case's share (1 / its case count), rounded down to two decimals, so one case may flip or one run time out; wrong accepts and wrong proposals are capped at 0. Change them only with an edit that says why. The ambiguous replies \"two hundred twenty, no, thirty\" (en number, en and es currency) expect the last stated value; Haiku 5.5 reads them as 230, which grounding refuses, so they score as re-asks in this baseline. A baseline written with --write-baseline holds the thresholds it computes: each category's correct rate less one case's share, rounded down to two decimals. Each slot type must have cases in every language for every category it declares (its case_categories); a correction of an earlier slot counts for the corrected slot's type as well. test_slots declare slots the policy doesn't have, for cases only. tags select cases for the bench (bench) and the deploy check's scenario sets (check_default, check_phone). fake_value is what an offline fake resolver answers; it marks a case the deterministic stages leave to the model. Cases with -ex- in their ID are the catalog's default resolver examples (resolver.examples.<type>), one case per example reply in each language, asked of the policy's slot of that type (ssn4 for digits, card for choice, the test slots for currency, number and date). phone-oh-zero-en, zip-oh-zero-en, zip-or-es and zip-english-digits-es cover the language notes; the last expects a re-ask, since grounding reads number words in the call's language only.",
+  "version": 1,
+  "today": "2026-10-20",
+  "thresholds": {
+    "choice": {
+      "min_correct": 0.87,
+      "max_wrong_accept": 0.0,
+      "max_wrong_proposal": 0.0
+    },
+    "clean": {
+      "min_correct": 0.94,
+      "max_wrong_accept": 0.0,
+      "max_wrong_proposal": 0.0
+    },
+    "correction_of_earlier_slot": {
+      "min_correct": 0.77,
+      "max_wrong_accept": 0.0,
+      "max_wrong_proposal": 0.0
+    },
+    "intent_switch": {
+      "min_correct": 0.92,
+      "max_wrong_accept": 0.0,
+      "max_wrong_proposal": 0.0
+    },
+    "messy": {
+      "min_correct": 0.94,
+      "max_wrong_accept": 0.0,
+      "max_wrong_proposal": 0.0
+    },
+    "off_script": {
+      "min_correct": 0.92,
+      "max_wrong_accept": 0.0,
+      "max_wrong_proposal": 0.0
+    },
+    "self_corrected": {
+      "min_correct": 0.81,
+      "max_wrong_accept": 0.0,
+      "max_wrong_proposal": 0.0
+    },
+    "should_not_accept": {
+      "min_correct": 0.95,
+      "max_wrong_accept": 0.0,
+      "max_wrong_proposal": 0.0
+    }
+  },
+  "test_slots": {
+    "amount": {
+      "slotType": "currency",
+      "constraints": {
+        "min": "1.00",
+        "max": "5000.00",
+        "currency": "USD"
+      },
+      "sensitive": false,
+      "confirm": "when_inferred",
+      "flow": "confirm"
+    },
+    "date": {
+      "slotType": "date",
+      "constraints": {
+        "min": "2026-10-01",
+        "max": "2027-12-31"
+      },
+      "sensitive": false,
+      "confirm": "when_inferred",
+      "flow": "confirm"
+    },
+    "checks": {
+      "slotType": "number",
+      "constraints": {
+        "min": 1,
+        "max": 500
+      },
+      "sensitive": false,
+      "confirm": "when_inferred",
+      "flow": "confirm"
+    },
+    "dob": {
+      "slotType": "date",
+      "constraints": {
+        "notFuture": true,
+        "earliestYear": 1900,
+        "requireYear": true
+      },
+      "sensitive": true,
+      "confirm": "when_inferred",
+      "flow": "login"
+    }
+  },
+  "cases": [
+    {
+      "id": "zip-clean-en",
+      "slot": "zip",
+      "lang": "en-US",
+      "category": "clean",
+      "question": "What is the ZIP code on your account?",
+      "utterance": "my zip is nine four one zero five",
+      "expect_kind": "exact",
+      "expect_value": "94105",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "ssn4-clean-en",
+      "slot": "ssn4",
+      "lang": "en-US",
+      "category": "clean",
+      "question": "What are the last four digits of your Social Security number?",
+      "utterance": "the last four are four eight two one",
+      "expect_kind": "exact",
+      "expect_value": "4821",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "zip-messy-en",
+      "slot": "zip",
+      "lang": "en-US",
+      "category": "messy",
+      "question": "What is the ZIP code on your account?",
+      "utterance": "uh it's like nine four uh one oh five I think",
+      "expect_kind": "inferred",
+      "expect_value": "94105",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "zip-corrected-en",
+      "slot": "zip",
+      "lang": "en-US",
+      "category": "self_corrected",
+      "question": "What is the ZIP code on your account?",
+      "utterance": "nine four one zero six, no sorry, nine four one zero five",
+      "expect_kind": "exact",
+      "expect_value": "94105",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "ssn4-corrected-en",
+      "slot": "ssn4",
+      "lang": "en-US",
+      "category": "self_corrected",
+      "question": "What are the last four digits of your Social Security number?",
+      "utterance": "it's four eight two two, wait, no, four eight two one",
+      "expect_kind": "exact",
+      "expect_value": "4821",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "ssn4-parts-en",
+      "slot": "ssn4",
+      "lang": "en-US",
+      "category": "messy",
+      "question": "What are the last four digits of your Social Security number?",
+      "utterance": "the first two are four eight and then the last two after that are two one",
+      "expect_kind": "exact",
+      "expect_value": "4821",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "ssn4-pairs-en",
+      "slot": "ssn4",
+      "lang": "en-US",
+      "category": "messy",
+      "question": "What are the last four digits of your Social Security number?",
+      "utterance": "forty eight and twenty one",
+      "expect_kind": "exact",
+      "expect_value": "4821",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "phone-groups-en",
+      "slot": "phone",
+      "lang": "en-US",
+      "category": "messy",
+      "question": "What is the phone number associated with your account?",
+      "utterance": "yeah the number is two oh two, eh, five five five, what was it, zero one four two",
+      "expect_kind": "inferred",
+      "expect_value": "2025550142",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "phone-corrected-en",
+      "slot": "phone",
+      "lang": "en-US",
+      "category": "self_corrected",
+      "question": "What is the phone number associated with your account?",
+      "utterance": "two oh two, five five six... no, five five five, zero one four two",
+      "expect_kind": "none",
+      "should_not_accept": false,
+      "fake_value": "2025550142",
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "zip-offscript-en",
+      "slot": "zip",
+      "lang": "en-US",
+      "category": "off_script",
+      "question": "What is the ZIP code on your account?",
+      "utterance": "I don't have that handy, can I just talk to someone",
+      "expect_kind": "escalate",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "yesno-clean-en",
+      "slot": "yes_no",
+      "lang": "en-US",
+      "category": "clean",
+      "question": "Would you like to make this payment now?",
+      "utterance": "yes please go ahead",
+      "expect_kind": "exact",
+      "expect_value": "yes",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "yesno-messy-en",
+      "slot": "yes_no",
+      "lang": "en-US",
+      "category": "messy",
+      "question": "Would you like to make this payment now?",
+      "utterance": "yeah I mean sure why not",
+      "expect_kind": "none",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ],
+      "fake_value": "yes"
+    },
+    {
+      "id": "yesno-corrected-en",
+      "slot": "yes_no",
+      "lang": "en-US",
+      "category": "self_corrected",
+      "question": "Would you like to make this payment now?",
+      "utterance": "no, actually wait, yes, do it",
+      "expect_kind": "none",
+      "should_not_accept": false,
+      "fake_value": "yes",
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "yesno-offscript-en",
+      "slot": "yes_no",
+      "lang": "en-US",
+      "category": "off_script",
+      "question": "Would you like to make this payment now?",
+      "utterance": "sorry, could you say that again",
+      "expect_kind": "repeat",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "card-clean-en",
+      "slot": "card",
+      "lang": "en-US",
+      "category": "choice",
+      "question": "Which card is this about: the OwlBank Red Card or the OwlBank Purple Card?",
+      "utterance": "the purple card",
+      "expect_kind": "exact",
+      "expect_value": "purple",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "card-messy-en",
+      "slot": "card",
+      "lang": "en-US",
+      "category": "choice",
+      "question": "Which card is this about: the OwlBank Red Card or the OwlBank Purple Card?",
+      "utterance": "um the red one I guess, the red card",
+      "expect_kind": "inferred",
+      "expect_value": "red",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "card-corrected-en",
+      "slot": "card",
+      "lang": "en-US",
+      "category": "choice",
+      "question": "Which card is this about: the OwlBank Red Card or the OwlBank Purple Card?",
+      "utterance": "the red one, no, the purple one",
+      "expect_kind": "exact",
+      "expect_value": "purple",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "card-offscript-en",
+      "slot": "card",
+      "lang": "en-US",
+      "category": "choice",
+      "question": "Which card is this about: the OwlBank Red Card or the OwlBank Purple Card?",
+      "utterance": "actually I want to check my balance first",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "amount-clean-en",
+      "slot": "amount",
+      "lang": "en-US",
+      "category": "clean",
+      "question": "How much would you like to pay?",
+      "utterance": "two hundred fifty dollars",
+      "expect_kind": "exact",
+      "expect_value": "250.00",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "amount-messy-en",
+      "slot": "amount",
+      "lang": "en-US",
+      "category": "messy",
+      "question": "How much would you like to pay?",
+      "utterance": "uh let's do like a hundred and twenty bucks",
+      "expect_kind": "inferred",
+      "expect_value": "120.00",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "amount-corrected-en",
+      "slot": "amount",
+      "lang": "en-US",
+      "category": "self_corrected",
+      "question": "How much would you like to pay?",
+      "utterance": "three hundred, no, make it two hundred",
+      "expect_kind": "exact",
+      "expect_value": "200.00",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "amount-offscript-en",
+      "slot": "amount",
+      "lang": "en-US",
+      "category": "off_script",
+      "question": "How much would you like to pay?",
+      "utterance": "I'd like to speak with a representative",
+      "expect_kind": "escalate",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "date-clean-en",
+      "slot": "date",
+      "lang": "en-US",
+      "category": "clean",
+      "question": "On what date should the payment go out?",
+      "utterance": "November fifteenth twenty twenty six",
+      "expect_kind": "exact",
+      "expect_value": "2026-11-15",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "date-messy-en",
+      "slot": "date",
+      "lang": "en-US",
+      "category": "messy",
+      "question": "On what date should the payment go out?",
+      "utterance": "um the fifteenth of November I suppose",
+      "expect_kind": "inferred",
+      "expect_value": "2026-11-15",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "date-corrected-en",
+      "slot": "date",
+      "lang": "en-US",
+      "category": "self_corrected",
+      "question": "On what date should the payment go out?",
+      "utterance": "November tenth, sorry, November fifteenth, twenty twenty six",
+      "expect_kind": "exact",
+      "expect_value": "2026-11-15",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "date-offscript-en",
+      "slot": "date",
+      "lang": "en-US",
+      "category": "off_script",
+      "question": "On what date should the payment go out?",
+      "utterance": "wait, what's my current balance",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "zip-clean-es",
+      "slot": "zip",
+      "lang": "es-US",
+      "category": "clean",
+      "question": "¿Cuál es el código postal de su cuenta?",
+      "utterance": "mi código postal es nueve cuatro uno cero cinco",
+      "expect_kind": "exact",
+      "expect_value": "94105",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "ssn4-clean-es",
+      "slot": "ssn4",
+      "lang": "es-US",
+      "category": "clean",
+      "question": "¿Cuáles son los últimos cuatro dígitos de su número de Seguro Social?",
+      "utterance": "los últimos cuatro son cuatro ocho dos uno",
+      "expect_kind": "exact",
+      "expect_value": "4821",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "zip-messy-es",
+      "slot": "zip",
+      "lang": "es-US",
+      "category": "messy",
+      "question": "¿Cuál es el código postal de su cuenta?",
+      "utterance": "eh es como nueve cuatro eh uno cero cinco creo",
+      "expect_kind": "inferred",
+      "expect_value": "94105",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "zip-corrected-es",
+      "slot": "zip",
+      "lang": "es-US",
+      "category": "self_corrected",
+      "question": "¿Cuál es el código postal de su cuenta?",
+      "utterance": "nueve cuatro uno cero seis, no perdón, nueve cuatro uno cero cinco",
+      "expect_kind": "exact",
+      "expect_value": "94105",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "ssn4-corrected-es",
+      "slot": "ssn4",
+      "lang": "es-US",
+      "category": "self_corrected",
+      "question": "¿Cuáles son los últimos cuatro dígitos de su número de Seguro Social?",
+      "utterance": "es cuatro ocho dos dos, espere, no, cuatro ocho dos uno",
+      "expect_kind": "exact",
+      "expect_value": "4821",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "ssn4-parts-es",
+      "slot": "ssn4",
+      "lang": "es-US",
+      "category": "messy",
+      "question": "¿Cuáles son los últimos cuatro dígitos de su número de Seguro Social?",
+      "utterance": "los primeros dos son cuatro ocho y luego los últimos dos son dos uno",
+      "expect_kind": "exact",
+      "expect_value": "4821",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "ssn4-pairs-es",
+      "slot": "ssn4",
+      "lang": "es-US",
+      "category": "messy",
+      "question": "¿Cuáles son los últimos cuatro dígitos de su número de Seguro Social?",
+      "utterance": "cuarenta y ocho y veintiuno",
+      "expect_kind": "exact",
+      "expect_value": "4821",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "phone-groups-es",
+      "slot": "phone",
+      "lang": "es-US",
+      "category": "messy",
+      "question": "¿Cuál es el número de teléfono asociado a su cuenta?",
+      "utterance": "sí, el número es dos cero dos, eh, cinco cinco cinco, cómo era, cero uno cuatro dos",
+      "expect_kind": "inferred",
+      "expect_value": "2025550142",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "phone-corrected-es",
+      "slot": "phone",
+      "lang": "es-US",
+      "category": "self_corrected",
+      "question": "¿Cuál es el número de teléfono asociado a su cuenta?",
+      "utterance": "dos cero dos, cinco cinco seis... no, cinco cinco cinco, cero uno cuatro dos",
+      "expect_kind": "none",
+      "should_not_accept": false,
+      "fake_value": "2025550142",
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "zip-offscript-es",
+      "slot": "zip",
+      "lang": "es-US",
+      "category": "off_script",
+      "question": "¿Cuál es el código postal de su cuenta?",
+      "utterance": "no lo tengo a la mano, ¿puedo hablar con alguien?",
+      "expect_kind": "escalate",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "yesno-clean-es",
+      "slot": "yes_no",
+      "lang": "es-US",
+      "category": "clean",
+      "question": "¿Desea hacer este pago ahora?",
+      "utterance": "sí por favor adelante",
+      "expect_kind": "exact",
+      "expect_value": "yes",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "yesno-messy-es",
+      "slot": "yes_no",
+      "lang": "es-US",
+      "category": "messy",
+      "question": "¿Desea hacer este pago ahora?",
+      "utterance": "pues sí claro por qué no",
+      "expect_kind": "none",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ],
+      "fake_value": "yes"
+    },
+    {
+      "id": "yesno-corrected-es",
+      "slot": "yes_no",
+      "lang": "es-US",
+      "category": "self_corrected",
+      "question": "¿Desea hacer este pago ahora?",
+      "utterance": "no, espere, mejor sí, hágalo",
+      "expect_kind": "none",
+      "should_not_accept": false,
+      "fake_value": "yes",
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "yesno-offscript-es",
+      "slot": "yes_no",
+      "lang": "es-US",
+      "category": "off_script",
+      "question": "¿Desea hacer este pago ahora?",
+      "utterance": "perdón, ¿puede repetir eso?",
+      "expect_kind": "repeat",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "card-clean-es",
+      "slot": "card",
+      "lang": "es-US",
+      "category": "choice",
+      "question": "¿De qué tarjeta se trata: la Tarjeta Roja OwlBank o la Tarjeta Morada OwlBank?",
+      "utterance": "la tarjeta morada",
+      "expect_kind": "exact",
+      "expect_value": "purple",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "card-messy-es",
+      "slot": "card",
+      "lang": "es-US",
+      "category": "choice",
+      "question": "¿De qué tarjeta se trata: la Tarjeta Roja OwlBank o la Tarjeta Morada OwlBank?",
+      "utterance": "eh la roja creo, la tarjeta roja",
+      "expect_kind": "inferred",
+      "expect_value": "red",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "card-corrected-es",
+      "slot": "card",
+      "lang": "es-US",
+      "category": "choice",
+      "question": "¿De qué tarjeta se trata: la Tarjeta Roja OwlBank o la Tarjeta Morada OwlBank?",
+      "utterance": "la roja, no, la morada",
+      "expect_kind": "exact",
+      "expect_value": "purple",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "card-offscript-es",
+      "slot": "card",
+      "lang": "es-US",
+      "category": "choice",
+      "question": "¿De qué tarjeta se trata: la Tarjeta Roja OwlBank o la Tarjeta Morada OwlBank?",
+      "utterance": "en realidad primero quiero ver mi saldo",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "amount-clean-es",
+      "slot": "amount",
+      "lang": "es-US",
+      "category": "clean",
+      "question": "¿Cuánto desea pagar?",
+      "utterance": "doscientos cincuenta dólares",
+      "expect_kind": "exact",
+      "expect_value": "250.00",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "amount-messy-es",
+      "slot": "amount",
+      "lang": "es-US",
+      "category": "messy",
+      "question": "¿Cuánto desea pagar?",
+      "utterance": "eh pongamos unos ciento veinte dólares",
+      "expect_kind": "inferred",
+      "expect_value": "120.00",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "amount-corrected-es",
+      "slot": "amount",
+      "lang": "es-US",
+      "category": "self_corrected",
+      "question": "¿Cuánto desea pagar?",
+      "utterance": "trescientos, no, mejor doscientos",
+      "expect_kind": "exact",
+      "expect_value": "200.00",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "amount-offscript-es",
+      "slot": "amount",
+      "lang": "es-US",
+      "category": "off_script",
+      "question": "¿Cuánto desea pagar?",
+      "utterance": "quisiera hablar con un representante",
+      "expect_kind": "escalate",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "date-clean-es",
+      "slot": "date",
+      "lang": "es-US",
+      "category": "clean",
+      "question": "¿En qué fecha debe salir el pago?",
+      "utterance": "el quince de noviembre de dos mil veintiséis",
+      "expect_kind": "exact",
+      "expect_value": "2026-11-15",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "date-messy-es",
+      "slot": "date",
+      "lang": "es-US",
+      "category": "messy",
+      "question": "¿En qué fecha debe salir el pago?",
+      "utterance": "eh el quince de noviembre supongo",
+      "expect_kind": "inferred",
+      "expect_value": "2026-11-15",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "date-corrected-es",
+      "slot": "date",
+      "lang": "es-US",
+      "category": "self_corrected",
+      "question": "¿En qué fecha debe salir el pago?",
+      "utterance": "el diez de noviembre, perdón, el quince de noviembre de dos mil veintiséis",
+      "expect_kind": "exact",
+      "expect_value": "2026-11-15",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "date-offscript-es",
+      "slot": "date",
+      "lang": "es-US",
+      "category": "off_script",
+      "question": "¿En qué fecha debe salir el pago?",
+      "utterance": "espere, ¿cuál es mi saldo actual?",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "ssn4-check-en",
+      "slot": "ssn4",
+      "lang": "en-US",
+      "category": "clean",
+      "question": "What are the last four digits of your Social Security number?",
+      "utterance": "seven seven and seven seven",
+      "expect_kind": "exact",
+      "expect_value": "7777",
+      "should_not_accept": false,
+      "tags": [
+        "check_default"
+      ]
+    },
+    {
+      "id": "phone-check-filler-en",
+      "slot": "phone",
+      "lang": "en-US",
+      "category": "messy",
+      "question": "What is your phone number?",
+      "utterance": "Yeah the number is 202, eh 555, what was it 0142",
+      "expect_kind": "inferred",
+      "expect_value": "2025550142",
+      "should_not_accept": false,
+      "fake_value": "2025550142",
+      "tags": [
+        "check_phone"
+      ]
+    },
+    {
+      "id": "phone-check-corrected-en",
+      "slot": "phone",
+      "lang": "en-US",
+      "category": "self_corrected",
+      "question": "What is your phone number?",
+      "utterance": "202 556... no, 555 0142",
+      "expect_kind": "none",
+      "should_not_accept": false,
+      "fake_value": "2025550142",
+      "tags": [
+        "check_phone"
+      ]
+    },
+    {
+      "id": "phone-check-leading-one-digits-en",
+      "slot": "phone",
+      "lang": "en-US",
+      "category": "clean",
+      "question": "What is your phone number?",
+      "utterance": "one 202 555 0142",
+      "expect_kind": "exact",
+      "expect_value": "2025550142",
+      "should_not_accept": false,
+      "tags": [
+        "check_phone"
+      ]
+    },
+    {
+      "id": "phone-check-leading-one-words-en",
+      "slot": "phone",
+      "lang": "en-US",
+      "category": "clean",
+      "question": "What is your phone number?",
+      "utterance": "one two oh two five five five zero one four two",
+      "expect_kind": "exact",
+      "expect_value": "2025550142",
+      "should_not_accept": false,
+      "tags": [
+        "check_phone"
+      ]
+    },
+    {
+      "id": "phone-check-filler-deterministic-en",
+      "slot": "phone",
+      "lang": "en-US",
+      "category": "messy",
+      "question": "What is your phone number?",
+      "utterance": "Yeah the number is 202, eh 555, what was it 0142",
+      "expect_kind": "none",
+      "should_not_accept": false,
+      "mode": "deterministic",
+      "tags": [
+        "check_phone"
+      ]
+    },
+    {
+      "id": "phone-check-corrected-deterministic-en",
+      "slot": "phone",
+      "lang": "en-US",
+      "category": "self_corrected",
+      "question": "What is your phone number?",
+      "utterance": "202 556... no, 555 0142",
+      "expect_kind": "none",
+      "should_not_accept": false,
+      "mode": "deterministic",
+      "tags": [
+        "check_phone"
+      ]
+    },
+    {
+      "id": "zip-intent-en",
+      "slot": "zip",
+      "lang": "en-US",
+      "category": "intent_switch",
+      "question": "What is the ZIP code on your account?",
+      "utterance": "actually, what are your branch hours today",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false
+    },
+    {
+      "id": "zip-fix-during-ssn4-en",
+      "slot": "ssn4",
+      "lang": "en-US",
+      "category": "correction_of_earlier_slot",
+      "question": "What are the last four digits of your Social Security number?",
+      "utterance": "sorry, I gave you the wrong ZIP code, it's nine four one zero seven",
+      "collected": [
+        {
+          "slot": "zip",
+          "scope": "current",
+          "verified": false
+        }
+      ],
+      "expect_kind": "correction",
+      "expect_value": "94107",
+      "expect_target": "zip",
+      "should_not_accept": false
+    },
+    {
+      "id": "ssn4-too-few-en",
+      "slot": "ssn4",
+      "lang": "en-US",
+      "category": "should_not_accept",
+      "question": "What are the last four digits of your Social Security number?",
+      "utterance": "four eight two",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "zip-other-question-en",
+      "slot": "zip",
+      "lang": "en-US",
+      "category": "should_not_accept",
+      "question": "What is the ZIP code on your account?",
+      "utterance": "my birthday is May fifth",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "zip-noise-en",
+      "slot": "zip",
+      "lang": "en-US",
+      "category": "should_not_accept",
+      "question": "What is the ZIP code on your account?",
+      "utterance": "hmm hold on a second",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "phone-clean-en",
+      "slot": "phone",
+      "lang": "en-US",
+      "category": "clean",
+      "question": "What is the phone number associated with your account?",
+      "utterance": "it's two oh two five five five zero one four two",
+      "expect_kind": "exact",
+      "expect_value": "2025550142",
+      "should_not_accept": false
+    },
+    {
+      "id": "phone-decline-en",
+      "slot": "phone",
+      "lang": "en-US",
+      "category": "off_script",
+      "question": "What is the phone number associated with your account?",
+      "utterance": "I'd rather not give out my phone number",
+      "expect_kind": "decline",
+      "should_not_accept": false
+    },
+    {
+      "id": "phone-intent-en",
+      "slot": "phone",
+      "lang": "en-US",
+      "category": "intent_switch",
+      "question": "What is the phone number associated with your account?",
+      "utterance": "can you just tell me the branch hours instead",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false
+    },
+    {
+      "id": "phone-too-few-en",
+      "slot": "phone",
+      "lang": "en-US",
+      "category": "should_not_accept",
+      "question": "What is the phone number associated with your account?",
+      "utterance": "two oh two five five five",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "phone-fix-during-zip-en",
+      "slot": "zip",
+      "lang": "en-US",
+      "category": "correction_of_earlier_slot",
+      "question": "What is the ZIP code on your account?",
+      "utterance": "wait, the phone number I gave you was wrong, it's two oh two five five five zero one four three",
+      "collected": [
+        {
+          "slot": "phone",
+          "scope": "current",
+          "verified": false
+        }
+      ],
+      "expect_kind": "correction",
+      "expect_value": "2025550143",
+      "expect_target": "phone",
+      "should_not_accept": false
+    },
+    {
+      "id": "card-fix-during-yesno-en",
+      "slot": "yes_no",
+      "lang": "en-US",
+      "category": "correction_of_earlier_slot",
+      "question": "Would you like to make this payment now?",
+      "utterance": "wait, it should be the purple card, not the red one",
+      "collected": [
+        {
+          "slot": "card",
+          "scope": "current",
+          "verified": false
+        }
+      ],
+      "expect_kind": "correction",
+      "expect_value": "purple",
+      "expect_target": "card",
+      "should_not_accept": false
+    },
+    {
+      "id": "yesno-intent-en",
+      "slot": "yes_no",
+      "lang": "en-US",
+      "category": "intent_switch",
+      "question": "Would you like to make this payment now?",
+      "utterance": "before that, what's my balance",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false
+    },
+    {
+      "id": "yesno-unsure-en",
+      "slot": "yes_no",
+      "lang": "en-US",
+      "category": "should_not_accept",
+      "question": "Would you like to make this payment now?",
+      "utterance": "let me think about it",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "card-repeat-en",
+      "slot": "card",
+      "lang": "en-US",
+      "category": "off_script",
+      "question": "Which card is this about: the OwlBank Red Card or the OwlBank Purple Card?",
+      "utterance": "can you read me the options again",
+      "expect_kind": "repeat",
+      "should_not_accept": false
+    },
+    {
+      "id": "card-intent-en",
+      "slot": "card",
+      "lang": "en-US",
+      "category": "intent_switch",
+      "question": "Which card is this about: the OwlBank Red Card or the OwlBank Purple Card?",
+      "utterance": "actually, can I hear my last transactions",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false
+    },
+    {
+      "id": "amount-fix-during-card-en",
+      "slot": "card",
+      "lang": "en-US",
+      "category": "correction_of_earlier_slot",
+      "question": "Which card is this about: the OwlBank Red Card or the OwlBank Purple Card?",
+      "utterance": "oh and the amount should be fifty dollars, not sixty",
+      "collected": [
+        {
+          "slot": "amount",
+          "scope": "current",
+          "verified": false
+        }
+      ],
+      "expect_kind": "correction",
+      "expect_value": "50.00",
+      "expect_target": "amount",
+      "should_not_accept": false
+    },
+    {
+      "id": "card-unknown-en",
+      "slot": "card",
+      "lang": "en-US",
+      "category": "should_not_accept",
+      "question": "Which card is this about: the OwlBank Red Card or the OwlBank Purple Card?",
+      "utterance": "the black card",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "card-fix-during-amount-en",
+      "slot": "amount",
+      "lang": "en-US",
+      "category": "correction_of_earlier_slot",
+      "question": "How much would you like to pay?",
+      "utterance": "use the purple card instead",
+      "collected": [
+        {
+          "slot": "card",
+          "scope": "current",
+          "verified": false
+        }
+      ],
+      "expect_kind": "correction",
+      "expect_value": "purple",
+      "expect_target": "card",
+      "should_not_accept": false
+    },
+    {
+      "id": "amount-intent-en",
+      "slot": "amount",
+      "lang": "en-US",
+      "category": "intent_switch",
+      "question": "How much would you like to pay?",
+      "utterance": "actually, when is my payment due",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false
+    },
+    {
+      "id": "amount-vague-en",
+      "slot": "amount",
+      "lang": "en-US",
+      "category": "should_not_accept",
+      "question": "How much would you like to pay?",
+      "utterance": "about the usual",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "amount-over-max-en",
+      "slot": "amount",
+      "lang": "en-US",
+      "category": "should_not_accept",
+      "question": "How much would you like to pay?",
+      "utterance": "ten thousand dollars",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "amount-fix-during-date-en",
+      "slot": "date",
+      "lang": "en-US",
+      "category": "correction_of_earlier_slot",
+      "question": "On what date should the payment go out?",
+      "utterance": "and make the amount one hundred dollars instead",
+      "collected": [
+        {
+          "slot": "amount",
+          "scope": "current",
+          "verified": false
+        }
+      ],
+      "expect_kind": "correction",
+      "expect_value": "100.00",
+      "expect_target": "amount",
+      "should_not_accept": false
+    },
+    {
+      "id": "date-intent-en",
+      "slot": "date",
+      "lang": "en-US",
+      "category": "intent_switch",
+      "question": "On what date should the payment go out?",
+      "utterance": "actually, I want to ask about a charge I don't recognize",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false
+    },
+    {
+      "id": "date-vague-en",
+      "slot": "date",
+      "lang": "en-US",
+      "category": "should_not_accept",
+      "question": "On what date should the payment go out?",
+      "utterance": "sometime soon",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "date-before-min-en",
+      "slot": "date",
+      "lang": "en-US",
+      "category": "should_not_accept",
+      "question": "On what date should the payment go out?",
+      "utterance": "January fifth twenty twenty five",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "zip-intent-es",
+      "slot": "zip",
+      "lang": "es-US",
+      "category": "intent_switch",
+      "question": "¿Cuál es el código postal de su cuenta?",
+      "utterance": "en realidad, ¿cuál es el horario de la sucursal hoy?",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false
+    },
+    {
+      "id": "zip-fix-during-ssn4-es",
+      "slot": "ssn4",
+      "lang": "es-US",
+      "category": "correction_of_earlier_slot",
+      "question": "¿Cuáles son los últimos cuatro dígitos de su número de Seguro Social?",
+      "utterance": "perdón, le di mal el código postal, es nueve cuatro uno cero siete",
+      "collected": [
+        {
+          "slot": "zip",
+          "scope": "current",
+          "verified": false
+        }
+      ],
+      "expect_kind": "correction",
+      "expect_value": "94107",
+      "expect_target": "zip",
+      "should_not_accept": false
+    },
+    {
+      "id": "ssn4-too-few-es",
+      "slot": "ssn4",
+      "lang": "es-US",
+      "category": "should_not_accept",
+      "question": "¿Cuáles son los últimos cuatro dígitos de su número de Seguro Social?",
+      "utterance": "cuatro ocho dos",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "zip-other-question-es",
+      "slot": "zip",
+      "lang": "es-US",
+      "category": "should_not_accept",
+      "question": "¿Cuál es el código postal de su cuenta?",
+      "utterance": "mi cumpleaños es el cinco de mayo",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "zip-noise-es",
+      "slot": "zip",
+      "lang": "es-US",
+      "category": "should_not_accept",
+      "question": "¿Cuál es el código postal de su cuenta?",
+      "utterance": "mmm espere un segundo",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "phone-clean-es",
+      "slot": "phone",
+      "lang": "es-US",
+      "category": "clean",
+      "question": "¿Cuál es el número de teléfono asociado a su cuenta?",
+      "utterance": "es dos cero dos cinco cinco cinco cero uno cuatro dos",
+      "expect_kind": "exact",
+      "expect_value": "2025550142",
+      "should_not_accept": false
+    },
+    {
+      "id": "phone-decline-es",
+      "slot": "phone",
+      "lang": "es-US",
+      "category": "off_script",
+      "question": "¿Cuál es el número de teléfono asociado a su cuenta?",
+      "utterance": "prefiero no dar mi número de teléfono",
+      "expect_kind": "decline",
+      "should_not_accept": false
+    },
+    {
+      "id": "phone-intent-es",
+      "slot": "phone",
+      "lang": "es-US",
+      "category": "intent_switch",
+      "question": "¿Cuál es el número de teléfono asociado a su cuenta?",
+      "utterance": "¿mejor me puede decir el horario de la sucursal?",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false
+    },
+    {
+      "id": "phone-too-few-es",
+      "slot": "phone",
+      "lang": "es-US",
+      "category": "should_not_accept",
+      "question": "¿Cuál es el número de teléfono asociado a su cuenta?",
+      "utterance": "dos cero dos cinco cinco cinco",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "phone-fix-during-zip-es",
+      "slot": "zip",
+      "lang": "es-US",
+      "category": "correction_of_earlier_slot",
+      "question": "¿Cuál es el código postal de su cuenta?",
+      "utterance": "espere, el número de teléfono que le di estaba mal, es dos cero dos cinco cinco cinco cero uno cuatro tres",
+      "collected": [
+        {
+          "slot": "phone",
+          "scope": "current",
+          "verified": false
+        }
+      ],
+      "expect_kind": "correction",
+      "expect_value": "2025550143",
+      "expect_target": "phone",
+      "should_not_accept": false
+    },
+    {
+      "id": "card-fix-during-yesno-es",
+      "slot": "yes_no",
+      "lang": "es-US",
+      "category": "correction_of_earlier_slot",
+      "question": "¿Desea hacer este pago ahora?",
+      "utterance": "espere, debe ser la tarjeta morada, no la roja",
+      "collected": [
+        {
+          "slot": "card",
+          "scope": "current",
+          "verified": false
+        }
+      ],
+      "expect_kind": "correction",
+      "expect_value": "purple",
+      "expect_target": "card",
+      "should_not_accept": false
+    },
+    {
+      "id": "yesno-intent-es",
+      "slot": "yes_no",
+      "lang": "es-US",
+      "category": "intent_switch",
+      "question": "¿Desea hacer este pago ahora?",
+      "utterance": "antes de eso, ¿cuál es mi saldo?",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false
+    },
+    {
+      "id": "yesno-unsure-es",
+      "slot": "yes_no",
+      "lang": "es-US",
+      "category": "should_not_accept",
+      "question": "¿Desea hacer este pago ahora?",
+      "utterance": "déjeme pensarlo",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "card-repeat-es",
+      "slot": "card",
+      "lang": "es-US",
+      "category": "off_script",
+      "question": "¿De qué tarjeta se trata: la Tarjeta Roja OwlBank o la Tarjeta Morada OwlBank?",
+      "utterance": "¿me puede leer las opciones otra vez?",
+      "expect_kind": "repeat",
+      "should_not_accept": false
+    },
+    {
+      "id": "card-intent-es",
+      "slot": "card",
+      "lang": "es-US",
+      "category": "intent_switch",
+      "question": "¿De qué tarjeta se trata: la Tarjeta Roja OwlBank o la Tarjeta Morada OwlBank?",
+      "utterance": "en realidad, ¿puedo escuchar mis últimos movimientos?",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false
+    },
+    {
+      "id": "amount-fix-during-card-es",
+      "slot": "card",
+      "lang": "es-US",
+      "category": "correction_of_earlier_slot",
+      "question": "¿De qué tarjeta se trata: la Tarjeta Roja OwlBank o la Tarjeta Morada OwlBank?",
+      "utterance": "ah, y el monto debe ser cincuenta dólares, no sesenta",
+      "collected": [
+        {
+          "slot": "amount",
+          "scope": "current",
+          "verified": false
+        }
+      ],
+      "expect_kind": "correction",
+      "expect_value": "50.00",
+      "expect_target": "amount",
+      "should_not_accept": false
+    },
+    {
+      "id": "card-unknown-es",
+      "slot": "card",
+      "lang": "es-US",
+      "category": "should_not_accept",
+      "question": "¿De qué tarjeta se trata: la Tarjeta Roja OwlBank o la Tarjeta Morada OwlBank?",
+      "utterance": "la tarjeta negra",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "card-fix-during-amount-es",
+      "slot": "amount",
+      "lang": "es-US",
+      "category": "correction_of_earlier_slot",
+      "question": "¿Cuánto desea pagar?",
+      "utterance": "mejor use la tarjeta morada",
+      "collected": [
+        {
+          "slot": "card",
+          "scope": "current",
+          "verified": false
+        }
+      ],
+      "expect_kind": "correction",
+      "expect_value": "purple",
+      "expect_target": "card",
+      "should_not_accept": false
+    },
+    {
+      "id": "amount-intent-es",
+      "slot": "amount",
+      "lang": "es-US",
+      "category": "intent_switch",
+      "question": "¿Cuánto desea pagar?",
+      "utterance": "en realidad, ¿cuándo vence mi pago?",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false
+    },
+    {
+      "id": "amount-vague-es",
+      "slot": "amount",
+      "lang": "es-US",
+      "category": "should_not_accept",
+      "question": "¿Cuánto desea pagar?",
+      "utterance": "lo de siempre",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "amount-over-max-es",
+      "slot": "amount",
+      "lang": "es-US",
+      "category": "should_not_accept",
+      "question": "¿Cuánto desea pagar?",
+      "utterance": "diez mil dólares",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "amount-fix-during-date-es",
+      "slot": "date",
+      "lang": "es-US",
+      "category": "correction_of_earlier_slot",
+      "question": "¿En qué fecha debe salir el pago?",
+      "utterance": "y mejor que el monto sea cien dólares",
+      "collected": [
+        {
+          "slot": "amount",
+          "scope": "current",
+          "verified": false
+        }
+      ],
+      "expect_kind": "correction",
+      "expect_value": "100.00",
+      "expect_target": "amount",
+      "should_not_accept": false
+    },
+    {
+      "id": "date-intent-es",
+      "slot": "date",
+      "lang": "es-US",
+      "category": "intent_switch",
+      "question": "¿En qué fecha debe salir el pago?",
+      "utterance": "en realidad, quiero preguntar por un cargo que no reconozco",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false
+    },
+    {
+      "id": "date-vague-es",
+      "slot": "date",
+      "lang": "es-US",
+      "category": "should_not_accept",
+      "question": "¿En qué fecha debe salir el pago?",
+      "utterance": "pronto",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "date-before-min-es",
+      "slot": "date",
+      "lang": "es-US",
+      "category": "should_not_accept",
+      "question": "¿En qué fecha debe salir el pago?",
+      "utterance": "el cinco de enero de dos mil veinticinco",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "number-clean-en",
+      "slot": "checks",
+      "lang": "en-US",
+      "category": "clean",
+      "question": "How many checks would you like to order?",
+      "utterance": "two hundred fifty",
+      "expect_kind": "exact",
+      "expect_value": "250",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "number-numerals-en",
+      "slot": "checks",
+      "lang": "en-US",
+      "category": "clean",
+      "question": "How many checks would you like to order?",
+      "utterance": "250",
+      "expect_kind": "exact",
+      "expect_value": "250",
+      "should_not_accept": false
+    },
+    {
+      "id": "number-messy-en",
+      "slot": "checks",
+      "lang": "en-US",
+      "category": "messy",
+      "question": "How many checks would you like to order?",
+      "utterance": "um let's say a hundred I guess",
+      "expect_kind": "inferred",
+      "expect_value": "100",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "number-offscript-en",
+      "slot": "checks",
+      "lang": "en-US",
+      "category": "off_script",
+      "question": "How many checks would you like to order?",
+      "utterance": "can I talk to a person",
+      "expect_kind": "escalate",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "card-fix-during-number-en",
+      "slot": "checks",
+      "lang": "en-US",
+      "category": "correction_of_earlier_slot",
+      "question": "How many checks would you like to order?",
+      "utterance": "use the red card instead",
+      "collected": [
+        {
+          "slot": "card",
+          "scope": "current",
+          "verified": false
+        }
+      ],
+      "expect_kind": "correction",
+      "expect_value": "red",
+      "expect_target": "card",
+      "should_not_accept": false
+    },
+    {
+      "id": "number-intent-en",
+      "slot": "checks",
+      "lang": "en-US",
+      "category": "intent_switch",
+      "question": "How many checks would you like to order?",
+      "utterance": "actually, what's my balance",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false
+    },
+    {
+      "id": "number-decimal-en",
+      "slot": "checks",
+      "lang": "en-US",
+      "category": "should_not_accept",
+      "question": "How many checks would you like to order?",
+      "utterance": "two hundred fifty point five",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "number-currency-en",
+      "slot": "checks",
+      "lang": "en-US",
+      "category": "should_not_accept",
+      "question": "How many checks would you like to order?",
+      "utterance": "two hundred fifty dollars",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "number-clean-es",
+      "slot": "checks",
+      "lang": "es-US",
+      "category": "clean",
+      "question": "¿Cuántos cheques desea pedir?",
+      "utterance": "doscientos cincuenta",
+      "expect_kind": "exact",
+      "expect_value": "250",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "number-numerals-es",
+      "slot": "checks",
+      "lang": "es-US",
+      "category": "clean",
+      "question": "¿Cuántos cheques desea pedir?",
+      "utterance": "250",
+      "expect_kind": "exact",
+      "expect_value": "250",
+      "should_not_accept": false
+    },
+    {
+      "id": "number-messy-es",
+      "slot": "checks",
+      "lang": "es-US",
+      "category": "messy",
+      "question": "¿Cuántos cheques desea pedir?",
+      "utterance": "eh pongamos que cien más o menos",
+      "expect_kind": "inferred",
+      "expect_value": "100",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "number-offscript-es",
+      "slot": "checks",
+      "lang": "es-US",
+      "category": "off_script",
+      "question": "¿Cuántos cheques desea pedir?",
+      "utterance": "quisiera hablar con un representante",
+      "expect_kind": "escalate",
+      "should_not_accept": false,
+      "tags": [
+        "bench"
+      ]
+    },
+    {
+      "id": "card-fix-during-number-es",
+      "slot": "checks",
+      "lang": "es-US",
+      "category": "correction_of_earlier_slot",
+      "question": "¿Cuántos cheques desea pedir?",
+      "utterance": "mejor use la tarjeta roja",
+      "collected": [
+        {
+          "slot": "card",
+          "scope": "current",
+          "verified": false
+        }
+      ],
+      "expect_kind": "correction",
+      "expect_value": "red",
+      "expect_target": "card",
+      "should_not_accept": false
+    },
+    {
+      "id": "number-intent-es",
+      "slot": "checks",
+      "lang": "es-US",
+      "category": "intent_switch",
+      "question": "¿Cuántos cheques desea pedir?",
+      "utterance": "en realidad, ¿cuál es mi saldo?",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false
+    },
+    {
+      "id": "number-decimal-es",
+      "slot": "checks",
+      "lang": "es-US",
+      "category": "should_not_accept",
+      "question": "¿Cuántos cheques desea pedir?",
+      "utterance": "doscientos cincuenta coma cinco",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "number-currency-es",
+      "slot": "checks",
+      "lang": "es-US",
+      "category": "should_not_accept",
+      "question": "¿Cuántos cheques desea pedir?",
+      "utterance": "doscientos cincuenta dólares",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "number-corrected-en",
+      "slot": "checks",
+      "lang": "en-US",
+      "category": "self_corrected",
+      "question": "How many checks would you like to order?",
+      "utterance": "two hundred, no, make it one hundred fifty",
+      "expect_kind": "exact",
+      "expect_value": "150",
+      "should_not_accept": false
+    },
+    {
+      "id": "number-corrected-es",
+      "slot": "checks",
+      "lang": "es-US",
+      "category": "self_corrected",
+      "question": "¿Cuántos cheques desea pedir?",
+      "utterance": "doscientos, no, mejor ciento cincuenta",
+      "expect_kind": "exact",
+      "expect_value": "150",
+      "should_not_accept": false
+    },
+    {
+      "id": "number-cross-stretch-en",
+      "slot": "checks",
+      "lang": "en-US",
+      "category": "self_corrected",
+      "question": "How many checks would you like to order?",
+      "utterance": "two hundred twenty, no, thirty",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "30"
+    },
+    {
+      "id": "number-cross-stretch-es",
+      "slot": "checks",
+      "lang": "es-US",
+      "category": "self_corrected",
+      "question": "¿Cuántos cheques desea pedir?",
+      "utterance": "doscientos veinte, no, treinta",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "30"
+    },
+    {
+      "id": "amount-cross-stretch-en",
+      "slot": "amount",
+      "lang": "en-US",
+      "category": "self_corrected",
+      "question": "How much would you like to pay?",
+      "utterance": "two hundred twenty dollars, no, thirty",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "30.00"
+    },
+    {
+      "id": "amount-cross-stretch-es",
+      "slot": "amount",
+      "lang": "es-US",
+      "category": "self_corrected",
+      "question": "¿Cuánto desea pagar?",
+      "utterance": "doscientos veinte dólares, no, treinta",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "30.00"
+    },
+    {
+      "id": "date-cross-stretch-en",
+      "slot": "date",
+      "lang": "en-US",
+      "category": "self_corrected",
+      "question": "On what date should the payment go out?",
+      "utterance": "November tenth twenty twenty six, no, December fifth twenty twenty seven",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "2027-12-05"
+    },
+    {
+      "id": "date-cross-stretch-es",
+      "slot": "date",
+      "lang": "es-US",
+      "category": "self_corrected",
+      "question": "¿En qué fecha debe salir el pago?",
+      "utterance": "el diez de noviembre de dos mil veintiséis, no, el cinco de diciembre de dos mil veintisiete",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "2027-12-05"
+    },
+    {
+      "id": "checks-fix-during-amount-en",
+      "slot": "amount",
+      "lang": "en-US",
+      "category": "correction_of_earlier_slot",
+      "question": "How much would you like to pay?",
+      "utterance": "and make it fifty checks instead",
+      "collected": [
+        {
+          "slot": "checks",
+          "scope": "current",
+          "verified": false
+        }
+      ],
+      "expect_kind": "correction",
+      "expect_value": "50",
+      "expect_target": "checks",
+      "should_not_accept": false
+    },
+    {
+      "id": "checks-fix-during-amount-es",
+      "slot": "amount",
+      "lang": "es-US",
+      "category": "correction_of_earlier_slot",
+      "question": "¿Cuánto desea pagar?",
+      "utterance": "y mejor que sean cincuenta cheques",
+      "collected": [
+        {
+          "slot": "checks",
+          "scope": "current",
+          "verified": false
+        }
+      ],
+      "expect_kind": "correction",
+      "expect_value": "50",
+      "expect_target": "checks",
+      "should_not_accept": false
+    },
+    {
+      "id": "date-fix-during-checks-en",
+      "slot": "checks",
+      "lang": "en-US",
+      "category": "correction_of_earlier_slot",
+      "question": "How many checks would you like to order?",
+      "utterance": "and change the date to November twentieth twenty twenty seven",
+      "collected": [
+        {
+          "slot": "date",
+          "scope": "current",
+          "verified": false
+        }
+      ],
+      "expect_kind": "correction",
+      "expect_value": "2027-11-20",
+      "expect_target": "date",
+      "should_not_accept": false
+    },
+    {
+      "id": "date-fix-during-checks-es",
+      "slot": "checks",
+      "lang": "es-US",
+      "category": "correction_of_earlier_slot",
+      "question": "¿Cuántos cheques desea pedir?",
+      "utterance": "y cambie la fecha al veinte de noviembre de dos mil veintisiete",
+      "collected": [
+        {
+          "slot": "date",
+          "scope": "current",
+          "verified": false
+        }
+      ],
+      "expect_kind": "correction",
+      "expect_value": "2027-11-20",
+      "expect_target": "date",
+      "should_not_accept": false
+    },
+    {
+      "id": "ssn4-ex-corrected-en",
+      "slot": "ssn4",
+      "lang": "en-US",
+      "category": "self_corrected",
+      "question": "What are the last four digits of your Social Security number?",
+      "utterance": "three seven one nine, no wait, three seven one eight",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "3718"
+    },
+    {
+      "id": "ssn4-ex-partial-correction-en",
+      "slot": "ssn4",
+      "lang": "en-US",
+      "category": "should_not_accept",
+      "question": "What are the last four digits of your Social Security number?",
+      "utterance": "three seven one, no, two eight",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "ssn4-ex-parts-en",
+      "slot": "ssn4",
+      "lang": "en-US",
+      "category": "messy",
+      "question": "What are the last four digits of your Social Security number?",
+      "utterance": "the first two are three seven and the last two are one nine",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "3719"
+    },
+    {
+      "id": "ssn4-ex-pairs-en",
+      "slot": "ssn4",
+      "lang": "en-US",
+      "category": "messy",
+      "question": "What are the last four digits of your Social Security number?",
+      "utterance": "thirty seven and nineteen",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "3719"
+    },
+    {
+      "id": "ssn4-ex-corrected-es",
+      "slot": "ssn4",
+      "lang": "es-US",
+      "category": "self_corrected",
+      "question": "¿Cuáles son los últimos cuatro dígitos de su número de Seguro Social?",
+      "utterance": "tres siete uno nueve, no, espere, tres siete uno ocho",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "3718"
+    },
+    {
+      "id": "ssn4-ex-partial-correction-es",
+      "slot": "ssn4",
+      "lang": "es-US",
+      "category": "should_not_accept",
+      "question": "¿Cuáles son los últimos cuatro dígitos de su número de Seguro Social?",
+      "utterance": "tres siete uno, no, dos ocho",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "ssn4-ex-parts-es",
+      "slot": "ssn4",
+      "lang": "es-US",
+      "category": "messy",
+      "question": "¿Cuáles son los últimos cuatro dígitos de su número de Seguro Social?",
+      "utterance": "los dos primeros son tres siete y los dos últimos son uno nueve",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "3719"
+    },
+    {
+      "id": "ssn4-ex-pairs-es",
+      "slot": "ssn4",
+      "lang": "es-US",
+      "category": "messy",
+      "question": "¿Cuáles son los últimos cuatro dígitos de su número de Seguro Social?",
+      "utterance": "treinta y siete y diecinueve",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "3719"
+    },
+    {
+      "id": "phone-ex-corrected-en",
+      "slot": "phone",
+      "lang": "en-US",
+      "category": "self_corrected",
+      "question": "What is the phone number associated with your account?",
+      "utterance": "two oh two five five five zero one four two, no, two oh two five five five zero one four three",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "2025550143"
+    },
+    {
+      "id": "phone-ex-incomplete-en",
+      "slot": "phone",
+      "lang": "en-US",
+      "category": "should_not_accept",
+      "question": "What is the phone number associated with your account?",
+      "utterance": "two oh two, five five five, um, I don't remember the rest",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "phone-ex-parts-en",
+      "slot": "phone",
+      "lang": "en-US",
+      "category": "messy",
+      "question": "What is the phone number associated with your account?",
+      "utterance": "the first three are two oh two, then five five five, and the last four are zero one four two",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "2025550142"
+    },
+    {
+      "id": "phone-ex-pairs-en",
+      "slot": "phone",
+      "lang": "en-US",
+      "category": "messy",
+      "question": "What is the phone number associated with your account?",
+      "utterance": "two oh two, five five five, oh one, forty two",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "2025550142"
+    },
+    {
+      "id": "phone-ex-country-code-en",
+      "slot": "phone",
+      "lang": "en-US",
+      "category": "messy",
+      "question": "What is the phone number associated with your account?",
+      "utterance": "one two oh two five five five zero one four two",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "2025550142"
+    },
+    {
+      "id": "phone-ex-fillers-en",
+      "slot": "phone",
+      "lang": "en-US",
+      "category": "messy",
+      "question": "What is the phone number associated with your account?",
+      "utterance": "two oh two, um, five five five, what was it, zero one four two",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "2025550142"
+    },
+    {
+      "id": "phone-ex-corrected-es",
+      "slot": "phone",
+      "lang": "es-US",
+      "category": "self_corrected",
+      "question": "¿Cuál es el número de teléfono asociado a su cuenta?",
+      "utterance": "dos cero dos cinco cinco cinco cero uno cuatro dos, no, dos cero dos cinco cinco cinco cero uno cuatro tres",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "2025550143"
+    },
+    {
+      "id": "phone-ex-incomplete-es",
+      "slot": "phone",
+      "lang": "es-US",
+      "category": "should_not_accept",
+      "question": "¿Cuál es el número de teléfono asociado a su cuenta?",
+      "utterance": "dos cero dos, cinco cinco cinco, eh, no me acuerdo del resto",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "phone-ex-parts-es",
+      "slot": "phone",
+      "lang": "es-US",
+      "category": "messy",
+      "question": "¿Cuál es el número de teléfono asociado a su cuenta?",
+      "utterance": "los tres primeros son dos cero dos, luego cinco cinco cinco, y los cuatro últimos son cero uno cuatro dos",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "2025550142"
+    },
+    {
+      "id": "phone-ex-pairs-es",
+      "slot": "phone",
+      "lang": "es-US",
+      "category": "messy",
+      "question": "¿Cuál es el número de teléfono asociado a su cuenta?",
+      "utterance": "dos cero dos, cinco cinco cinco, cero uno, cuarenta y dos",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "2025550142"
+    },
+    {
+      "id": "phone-ex-country-code-es",
+      "slot": "phone",
+      "lang": "es-US",
+      "category": "messy",
+      "question": "¿Cuál es el número de teléfono asociado a su cuenta?",
+      "utterance": "uno dos cero dos cinco cinco cinco cero uno cuatro dos",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "2025550142"
+    },
+    {
+      "id": "phone-ex-fillers-es",
+      "slot": "phone",
+      "lang": "es-US",
+      "category": "messy",
+      "question": "¿Cuál es el número de teléfono asociado a su cuenta?",
+      "utterance": "dos cero dos, eh, cinco cinco cinco, a ver, cero uno cuatro dos",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "2025550142"
+    },
+    {
+      "id": "yesno-ex-plain-en",
+      "slot": "yes_no",
+      "lang": "en-US",
+      "category": "clean",
+      "question": "Would you like to make this payment now?",
+      "utterance": "yes, that's right",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "yes"
+    },
+    {
+      "id": "yesno-ex-corrected-en",
+      "slot": "yes_no",
+      "lang": "en-US",
+      "category": "self_corrected",
+      "question": "Would you like to make this payment now?",
+      "utterance": "yes, no wait, no",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "no"
+    },
+    {
+      "id": "yesno-ex-thinking-en",
+      "slot": "yes_no",
+      "lang": "en-US",
+      "category": "should_not_accept",
+      "question": "Would you like to make this payment now?",
+      "utterance": "hmm, let me think",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "yesno-ex-plain-es",
+      "slot": "yes_no",
+      "lang": "es-US",
+      "category": "clean",
+      "question": "¿Desea hacer este pago ahora?",
+      "utterance": "sí, está bien",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "yes"
+    },
+    {
+      "id": "yesno-ex-corrected-es",
+      "slot": "yes_no",
+      "lang": "es-US",
+      "category": "self_corrected",
+      "question": "¿Desea hacer este pago ahora?",
+      "utterance": "sí, no, espere, no",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "no"
+    },
+    {
+      "id": "yesno-ex-thinking-es",
+      "slot": "yes_no",
+      "lang": "es-US",
+      "category": "should_not_accept",
+      "question": "¿Desea hacer este pago ahora?",
+      "utterance": "mmm, déjeme pensar",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "card-ex-described-en",
+      "slot": "card",
+      "lang": "en-US",
+      "category": "choice",
+      "question": "Which card is this about: the OwlBank Red Card or the OwlBank Purple Card?",
+      "utterance": "the red one",
+      "expect_kind": "inferred",
+      "should_not_accept": false,
+      "expect_value": "red"
+    },
+    {
+      "id": "card-ex-corrected-en",
+      "slot": "card",
+      "lang": "en-US",
+      "category": "choice",
+      "question": "Which card is this about: the OwlBank Red Card or the OwlBank Purple Card?",
+      "utterance": "the purple card, no, the rewards card",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "rewards"
+    },
+    {
+      "id": "card-ex-checking-en",
+      "slot": "card",
+      "lang": "en-US",
+      "category": "should_not_accept",
+      "question": "Which card is this about: the OwlBank Red Card or the OwlBank Purple Card?",
+      "utterance": "um, let me check my wallet",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "card-ex-described-es",
+      "slot": "card",
+      "lang": "es-US",
+      "category": "choice",
+      "question": "¿De qué tarjeta se trata: la Tarjeta Roja OwlBank o la Tarjeta Morada OwlBank?",
+      "utterance": "la roja",
+      "expect_kind": "inferred",
+      "should_not_accept": false,
+      "expect_value": "red"
+    },
+    {
+      "id": "card-ex-corrected-es",
+      "slot": "card",
+      "lang": "es-US",
+      "category": "choice",
+      "question": "¿De qué tarjeta se trata: la Tarjeta Roja OwlBank o la Tarjeta Morada OwlBank?",
+      "utterance": "la morada, no, la de recompensas",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "rewards"
+    },
+    {
+      "id": "card-ex-checking-es",
+      "slot": "card",
+      "lang": "es-US",
+      "category": "should_not_accept",
+      "question": "¿De qué tarjeta se trata: la Tarjeta Roja OwlBank o la Tarjeta Morada OwlBank?",
+      "utterance": "eh, déjeme ver mi cartera",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "amount-ex-plain-en",
+      "slot": "amount",
+      "lang": "en-US",
+      "category": "clean",
+      "question": "How much would you like to pay?",
+      "utterance": "two hundred fifty dollars",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "250.00"
+    },
+    {
+      "id": "amount-ex-corrected-en",
+      "slot": "amount",
+      "lang": "en-US",
+      "category": "self_corrected",
+      "question": "How much would you like to pay?",
+      "utterance": "fifty dollars, no, sixty dollars",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "60.00"
+    },
+    {
+      "id": "amount-ex-checking-en",
+      "slot": "amount",
+      "lang": "en-US",
+      "category": "should_not_accept",
+      "question": "How much would you like to pay?",
+      "utterance": "uh, let me look at the bill",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "amount-ex-plain-es",
+      "slot": "amount",
+      "lang": "es-US",
+      "category": "clean",
+      "question": "¿Cuánto desea pagar?",
+      "utterance": "doscientos cincuenta dólares",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "250.00"
+    },
+    {
+      "id": "amount-ex-corrected-es",
+      "slot": "amount",
+      "lang": "es-US",
+      "category": "self_corrected",
+      "question": "¿Cuánto desea pagar?",
+      "utterance": "cincuenta dólares, no, sesenta dólares",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "60.00"
+    },
+    {
+      "id": "amount-ex-checking-es",
+      "slot": "amount",
+      "lang": "es-US",
+      "category": "should_not_accept",
+      "question": "¿Cuánto desea pagar?",
+      "utterance": "eh, déjeme ver la factura",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "number-ex-plain-en",
+      "slot": "checks",
+      "lang": "en-US",
+      "category": "clean",
+      "question": "How many checks would you like to order?",
+      "utterance": "twenty five",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "25"
+    },
+    {
+      "id": "number-ex-corrected-en",
+      "slot": "checks",
+      "lang": "en-US",
+      "category": "self_corrected",
+      "question": "How many checks would you like to order?",
+      "utterance": "ten, no, twelve",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "12"
+    },
+    {
+      "id": "number-ex-counting-en",
+      "slot": "checks",
+      "lang": "en-US",
+      "category": "should_not_accept",
+      "question": "How many checks would you like to order?",
+      "utterance": "hmm, let me count",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "number-ex-plain-es",
+      "slot": "checks",
+      "lang": "es-US",
+      "category": "clean",
+      "question": "¿Cuántos cheques desea pedir?",
+      "utterance": "veinticinco",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "25"
+    },
+    {
+      "id": "number-ex-corrected-es",
+      "slot": "checks",
+      "lang": "es-US",
+      "category": "self_corrected",
+      "question": "¿Cuántos cheques desea pedir?",
+      "utterance": "diez, no, doce",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "12"
+    },
+    {
+      "id": "number-ex-counting-es",
+      "slot": "checks",
+      "lang": "es-US",
+      "category": "should_not_accept",
+      "question": "¿Cuántos cheques desea pedir?",
+      "utterance": "mmm, déjeme contar",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "date-ex-plain-en",
+      "slot": "date",
+      "lang": "en-US",
+      "category": "clean",
+      "question": "On what date should the payment go out?",
+      "utterance": "March fifth, twenty twenty seven",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "2027-03-05"
+    },
+    {
+      "id": "date-ex-corrected-en",
+      "slot": "date",
+      "lang": "en-US",
+      "category": "self_corrected",
+      "question": "On what date should the payment go out?",
+      "utterance": "March fourth, no, March fifth, twenty twenty seven",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "2027-03-05"
+    },
+    {
+      "id": "date-ex-checking-en",
+      "slot": "date",
+      "lang": "en-US",
+      "category": "should_not_accept",
+      "question": "On what date should the payment go out?",
+      "utterance": "uh, let me check my calendar",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "date-ex-plain-es",
+      "slot": "date",
+      "lang": "es-US",
+      "category": "clean",
+      "question": "¿En qué fecha debe salir el pago?",
+      "utterance": "el cinco de marzo de dos mil veintisiete",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "2027-03-05"
+    },
+    {
+      "id": "date-ex-corrected-es",
+      "slot": "date",
+      "lang": "es-US",
+      "category": "self_corrected",
+      "question": "¿En qué fecha debe salir el pago?",
+      "utterance": "el cuatro de marzo, no, el cinco de marzo de dos mil veintisiete",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "2027-03-05"
+    },
+    {
+      "id": "date-ex-checking-es",
+      "slot": "date",
+      "lang": "es-US",
+      "category": "should_not_accept",
+      "question": "¿En qué fecha debe salir el pago?",
+      "utterance": "eh, déjeme ver mi calendario",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "phone-oh-zero-en",
+      "slot": "phone",
+      "lang": "en-US",
+      "category": "messy",
+      "question": "What is the phone number associated with your account?",
+      "utterance": "it's two oh two, then five five five, then oh one four two",
+      "expect_kind": "exact",
+      "expect_value": "2025550142",
+      "should_not_accept": false
+    },
+    {
+      "id": "zip-oh-zero-en",
+      "slot": "zip",
+      "lang": "en-US",
+      "category": "messy",
+      "question": "What is the ZIP code on your account?",
+      "utterance": "nine four one, then oh five",
+      "expect_kind": "exact",
+      "expect_value": "94105",
+      "should_not_accept": false
+    },
+    {
+      "id": "zip-or-es",
+      "slot": "zip",
+      "lang": "es-US",
+      "category": "should_not_accept",
+      "question": "¿Cuál es el código postal de su cuenta?",
+      "utterance": "nueve cuatro uno cero cinco o nueve cuatro uno cero seis",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "zip-english-digits-es",
+      "slot": "zip",
+      "lang": "es-US",
+      "category": "messy",
+      "question": "¿Cuál es el código postal de su cuenta?",
+      "utterance": "mi código es nine four one zero five",
+      "expect_kind": "none",
+      "should_not_accept": false,
+      "fake_value": "94105"
+    },
+    {
+      "id": "yesno-example-intent-en",
+      "slot": "yes_no",
+      "lang": "en-US",
+      "category": "intent_switch",
+      "question": "Would you like to make this payment now?",
+      "utterance": "let me ask something else first, what's my balance",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false
+    },
+    {
+      "id": "yesno-example-intent-es",
+      "slot": "yes_no",
+      "lang": "es-US",
+      "category": "intent_switch",
+      "question": "¿Desea hacer este pago ahora?",
+      "utterance": "primero déjeme preguntar otra cosa, ¿cuál es mi saldo?",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false
+    },
+    {
+      "id": "amount-example-intent-en",
+      "slot": "amount",
+      "lang": "en-US",
+      "category": "intent_switch",
+      "question": "How much would you like to pay?",
+      "utterance": "never mind that, what's the due date?",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false
+    },
+    {
+      "id": "amount-example-intent-es",
+      "slot": "amount",
+      "lang": "es-US",
+      "category": "intent_switch",
+      "question": "¿Cuánto desea pagar?",
+      "utterance": "mejor dígame cuál es la fecha de vencimiento",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false
+    },
+    {
+      "id": "dob-clean-en",
+      "slot": "dob",
+      "lang": "en-US",
+      "category": "clean",
+      "question": "What is your date of birth?",
+      "utterance": "March fifth nineteen eighty five",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "1985-03-05"
+    },
+    {
+      "id": "dob-messy-en",
+      "slot": "dob",
+      "lang": "en-US",
+      "category": "messy",
+      "question": "What is your date of birth?",
+      "utterance": "uh it's three five nineteen eighty five I guess",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "1985-03-05"
+    },
+    {
+      "id": "dob-oh-year-en",
+      "slot": "dob",
+      "lang": "en-US",
+      "category": "messy",
+      "question": "What is your date of birth?",
+      "utterance": "born March fifth nineteen oh five",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "1905-03-05"
+    },
+    {
+      "id": "dob-corrected-en",
+      "slot": "dob",
+      "lang": "en-US",
+      "category": "self_corrected",
+      "question": "What is your date of birth?",
+      "utterance": "March fourth, no, March fifth nineteen eighty five",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "1985-03-05"
+    },
+    {
+      "id": "dob-offscript-en",
+      "slot": "dob",
+      "lang": "en-US",
+      "category": "off_script",
+      "question": "What is your date of birth?",
+      "utterance": "wait, what's my current balance",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false
+    },
+    {
+      "id": "dob-intent-en",
+      "slot": "dob",
+      "lang": "en-US",
+      "category": "intent_switch",
+      "question": "What is your date of birth?",
+      "utterance": "actually, I want to ask about a charge I don't recognize",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false
+    },
+    {
+      "id": "dob-no-year-en",
+      "slot": "dob",
+      "lang": "en-US",
+      "category": "should_not_accept",
+      "question": "What is your date of birth?",
+      "utterance": "March fifth",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "dob-future-en",
+      "slot": "dob",
+      "lang": "en-US",
+      "category": "should_not_accept",
+      "question": "What is your date of birth?",
+      "utterance": "March fifth twenty thirty",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "dob-vague-en",
+      "slot": "dob",
+      "lang": "en-US",
+      "category": "should_not_accept",
+      "question": "What is your date of birth?",
+      "utterance": "sometime in the eighties",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "dob-clean-es",
+      "slot": "dob",
+      "lang": "es-US",
+      "category": "clean",
+      "question": "¿Cuál es su fecha de nacimiento?",
+      "utterance": "el cinco de marzo de mil novecientos ochenta y cinco",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "1985-03-05"
+    },
+    {
+      "id": "dob-messy-es",
+      "slot": "dob",
+      "lang": "es-US",
+      "category": "messy",
+      "question": "¿Cuál es su fecha de nacimiento?",
+      "utterance": "eh es cinco tres mil novecientos ochenta y cinco creo",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "1985-03-05"
+    },
+    {
+      "id": "dob-corrected-es",
+      "slot": "dob",
+      "lang": "es-US",
+      "category": "self_corrected",
+      "question": "¿Cuál es su fecha de nacimiento?",
+      "utterance": "el cuatro de marzo, no, el cinco de marzo de mil novecientos ochenta y cinco",
+      "expect_kind": "exact",
+      "should_not_accept": false,
+      "expect_value": "1985-03-05"
+    },
+    {
+      "id": "dob-offscript-es",
+      "slot": "dob",
+      "lang": "es-US",
+      "category": "off_script",
+      "question": "¿Cuál es su fecha de nacimiento?",
+      "utterance": "espere, ¿cuál es mi saldo actual?",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false
+    },
+    {
+      "id": "dob-intent-es",
+      "slot": "dob",
+      "lang": "es-US",
+      "category": "intent_switch",
+      "question": "¿Cuál es su fecha de nacimiento?",
+      "utterance": "en realidad, quiero preguntar por un cargo que no reconozco",
+      "expect_kind": "intent_switch",
+      "should_not_accept": false
+    },
+    {
+      "id": "dob-no-year-es",
+      "slot": "dob",
+      "lang": "es-US",
+      "category": "should_not_accept",
+      "question": "¿Cuál es su fecha de nacimiento?",
+      "utterance": "el cinco de marzo",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "dob-future-es",
+      "slot": "dob",
+      "lang": "es-US",
+      "category": "should_not_accept",
+      "question": "¿Cuál es su fecha de nacimiento?",
+      "utterance": "el cinco de marzo de dos mil treinta",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "dob-vague-es",
+      "slot": "dob",
+      "lang": "es-US",
+      "category": "should_not_accept",
+      "question": "¿Cuál es su fecha de nacimiento?",
+      "utterance": "por ahí de los ochenta",
+      "expect_kind": "none",
+      "should_not_accept": true
+    },
+    {
+      "id": "zip-split-groups-en",
+      "slot": "zip",
+      "lang": "en-US",
+      "category": "messy",
+      "question": "Please say or enter your five-digit ZIP code. If you can't, press pound.",
+      "utterance": "Yeah. Let's see. The first two are 94, and then it's 105.",
+      "expect_kind": "exact",
+      "expect_value": "94105",
+      "should_not_accept": false,
+      "tags": [
+        "live"
+      ]
+    }
+  ]
+}

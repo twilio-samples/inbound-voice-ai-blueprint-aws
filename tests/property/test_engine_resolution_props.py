@@ -22,8 +22,8 @@
 * For any slot and mode, a result with an empty or absent ``FinishedOnKey``, no digits
   and no speech never resolves to ``decline`` (silence is asked again).
 * On a declinable slot, in any mode, ``Digits`` of only ``*`` (with or without ``#``)
-  never declines and resolves exactly as another invalid entry (``**``) does; an amount keeps
-  ``*`` as its decimal point.
+  never declines and resolves exactly as another invalid entry (``**``) does; a currency
+  answer keeps ``*`` before its two cent digits.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ from owlbank.segments import contains_value
 from owlbank.slot_policy import SlotSettings
 from owlbank.slots import (
     CollectedSlot,
-    SlotDecl,
+    Decl,
     FakeResolver,
     OptionView,
     ResolverOutput,
@@ -116,7 +116,7 @@ def keypad_answers(draw):
     name = draw(st.sampled_from(POLICY.slots()))
     slot = POLICY.slot(name)
     t, c = slot.decl.slot_type, slot.decl.constraints
-    if t == "digits":
+    if t in ("digits", "phone"):
         n = c.get("length") or draw(st.integers(c.get("minLength", 1), c.get("maxLength", 8)))
         key = draw(st.from_regex(rf"[0-9]{{{n}}}", fullmatch=True))
     elif t == "yes_no":
@@ -167,7 +167,7 @@ def test_an_accepted_digit_value_is_grounded(data, slot, lang, out, confirm):
     event(f"match={r.match} source={r.source}")
     turn = Turn(slot=s, mode="assisted", tries={}, pending=None, collected=(), earlier_strikes=0,
                 owned=frozenset({s.name}))
-    known, caller = slot_options(s, ctx)
+    known, caller = slot_options(s, ctx, date(2026, 12, 9))
     action, _ = decide(turn, r, known=known, caller=caller)
     for v in [r.value] if r.value is not None and r.match != "correction" else []:
         # every value the engine hands on is already grounded (the dialog doesn't re-check it)
@@ -269,7 +269,7 @@ def test_2b_never_accepts_an_utterance_naming_another_collected_label(case):
 # --------------------------------------------------------------------------- (decline)
 
 
-AMOUNT = SlotSettings(name="amount", decl=SlotDecl("amount", {"min": 1, "max": 5000}), is_factor=False,
+AMOUNT = SlotSettings(name="amount", decl=Decl("currency", {"min": 1, "max": 5000}), is_factor=False,
                       sensitive=False, flow="confirm")
 DECLINE_SLOTS = [*(POLICY.slot(n) for n in POLICY.slots()), AMOUNT]
 _keys = st.text("0123456789*#", max_size=8)
@@ -283,7 +283,7 @@ def _declinable(s: SlotSettings, on: bool) -> SlotSettings:
 def _decide(slot: SlotSettings, r, mode: str, ctx):
     turn = Turn(slot=slot, mode=mode, tries={}, pending=None, collected=(), earlier_strikes=0,  # type: ignore[arg-type]
                 owned=frozenset({slot.name}))
-    known, caller = slot_options(slot, ctx)
+    known, caller = slot_options(slot, ctx, date(2026, 12, 9))
     return decide(turn, r, known=known, caller=caller)
 
 
@@ -436,7 +436,7 @@ def test_star_never_declines_and_is_an_invalid_entry(slot, lang, mode, star, fin
 
 @given(whole=st.integers(1, 4999), cents=st.integers(0, 99), declinable=st.booleans(),
        finished_on_key=_finish)
-def test_star_stays_the_decimal_point_of_an_amount(whole, cents, declinable, finished_on_key):
+def test_star_stays_the_cents_mark_of_a_currency_answer(whole, cents, declinable, finished_on_key):
     s = _declinable(AMOUNT, declinable)
     r = resolve(s, digits=f"{whole}*{cents:02d}#", speech=None, confidence=None, lang="en-US",
                 mode="assisted", ctx=_ctx(s, "en-US"), resolver=Refuses(), today=TODAY,

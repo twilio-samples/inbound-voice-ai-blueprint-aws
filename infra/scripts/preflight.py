@@ -20,6 +20,12 @@ Before a deploy::
   EventBridge gets ``PutModelInvocationLoggingConfiguration`` and the alarm can fire. Otherwise
   WARN in dev and test, FAIL at ``--stage prod``. Both checks run again under ``--post-deploy``.
 
+* The slot resolver's model (``--resolver-model-id``, the ``resolverModelId`` you deploy with;
+  without it, the infra default): WARN when it isn't the default model that
+  ``data/resolver_validation.json`` was written for, so the resolver's prompt runs on a model no
+  passing ``scripts/resolver_suite.py`` run covers. The line names the model it checked and where
+  that came from, so a ``-c resolverModelId`` not also passed here shows as the infra default.
+
 * CloudFront mode: the managed prefix list ``com.amazonaws.global.cloudfront.origin-facing``
   has the ID that ``cloudFrontOriginPrefixListId`` carries (``--prefix-list-id``).
 
@@ -632,6 +638,38 @@ def parse_prompt_records(catalog_doc: Any, records_doc: Any, suite_doc: Any | No
             by_lang.setdefault(str(c["lang"]), []).append(str(c["id"]))
         out.suite_cases = {lang: tuple(ids) for lang, ids in by_lang.items()}
     return out
+
+
+RESOLVER_VALIDATION_FILE = "resolver_validation.json"
+#: Kept equal to ``owlbank_infra.config.InfraConfig.resolver_model_id`` (asserted by the tests):
+#: the model a deploy without ``-c resolverModelId`` uses.
+DEFAULT_RESOLVER_MODEL_ID = "us.anthropic.claude-haiku-5-5"
+
+
+def check_resolver_model(resolver_model_id: str | None, data_dir: Path) -> Result:
+    """WARN when the model in use (``resolver_model_id``, the ``-c resolverModelId`` you deploy
+    with; ``None``: :data:`DEFAULT_RESOLVER_MODEL_ID`, the infra default) differs from the default
+    model the resolver validation record covers, or the record can't be read. Never a FAIL: another
+    model is allowed, it just hasn't been measured. The detail names the model checked and its
+    source, never only the record's default."""
+    name = "Resolver model"
+    in_use = resolver_model_id or DEFAULT_RESOLVER_MODEL_ID
+    source = ("--resolver-model-id" if resolver_model_id else
+              "the infra default; pass --resolver-model-id if you deploy with -c resolverModelId")
+    fix = ("run scripts/resolver_suite.py --model-id <id> and compare it with "
+           "data/resolver_baseline.json before deploying, or deploy without -c resolverModelId")
+    try:
+        doc = json.loads((data_dir / RESOLVER_VALIDATION_FILE).read_text(encoding="utf-8"))
+        default = doc["parts"]["default_model_id"]
+        if not isinstance(default, str):
+            raise TypeError("default_model_id")
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        return Result(name, True, f"can't read {RESOLVER_VALIDATION_FILE} ({type(exc).__name__})",
+                      "restore data/resolver_validation.json from the repository", warn=True)
+    if in_use == default:
+        return Result(name, True, f"{in_use} ({source}), which {RESOLVER_VALIDATION_FILE} covers")
+    return Result(name, True, f"{in_use} ({source}) isn't the default {default}; "
+                  f"{RESOLVER_VALIDATION_FILE} covers only the default", fix, warn=True)
 
 
 def load_prompt_records(data_dir: Path) -> PromptRecords:
@@ -1530,7 +1568,8 @@ def run(*, sts: Any, s3control: Any, bedrock: Any, analyzer: Any | None, stage: 
         model_ids: list[str] | None = None,
         model_params: dict[str, dict[str, Any]] | None = None,
         prompts: PromptRecords | None = None, strict_account: bool = False,
-        apigw: Any | None = None, iam: Any | None = None) -> list[Result]:
+        apigw: Any | None = None, iam: Any | None = None,
+        resolver_model_id: str | None = None, data_dir: Path | None = None) -> list[Result]:
     """``bedrock_runtime`` adds the model list check (:func:`check_models`: resolve and live-test
     ``model_ids``, default the resolved Haiku, Haiku, Sonnet list, with ``model_params`` overrides).
     ``prompts`` adds :func:`check_agent_texts` (the catalog's placeholder line, always) and :func:`check_prompts` on the list to deploy (the resolved list, else ``model_ids``,
@@ -1552,7 +1591,8 @@ def run(*, sts: Any, s3control: Any, bedrock: Any, analyzer: Any | None, stage: 
     ``strict_account`` makes the Access Analyzer check fail on any finding in the account, not only
     those on this blueprint's resources; ``apigw`` adds the API Gateway logging role check and caches
     its decision in ``context_file`` (``iam`` reads whether the role exists and a reused role's
-    policies; without it existence is unknown)."""
+    policies; without it existence is unknown); ``data_dir`` adds the resolver model check
+    (:func:`check_resolver_model` on ``resolver_model_id``)."""
     if accept_text_logging and stage == "prod":
         raise ValueError("--accept-text-logging is refused at stage prod")
     account = sts.get_caller_identity()["Account"]
@@ -1574,6 +1614,8 @@ def run(*, sts: Any, s3control: Any, bedrock: Any, analyzer: Any | None, stage: 
             deploy_ids = default_list_ids(region)
         if deploy_ids:
             results += check_prompts(prompts, deploy_ids, model_params)
+    if data_dir is not None:
+        results.append(check_resolver_model(resolver_model_id, data_dir))
     if bedrock_for_region is None:
         def bedrock_for_region(r: str) -> Any:
             return bedrock if r == region else None
@@ -1643,6 +1685,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--data-dir", type=Path, default=DATA_DIR,
                     help="the repository's data/ (prompt_catalog.json, prompt_validation.json, "
                          "prompt_suite.json) for the per-model prompt check (default: this checkout's)")
+    ap.add_argument("--resolver-model-id", default=None,
+                    help="the resolverModelId you deploy with, if any: WARN when it isn't the default the "
+                         "resolver validation record covers")
     ap.add_argument("--post-deploy", action="store_true", help="also check the S3 buckets of our stacks and CDKToolkit, and Access Analyzer findings")
     ap.add_argument("--prefix-list-id", default=DEFAULT_PREFIX_LIST_ID,
                     help="cloudFrontOriginPrefixListId to verify (CloudFront mode)")
@@ -1715,7 +1760,8 @@ def main(argv: list[str] | None = None) -> int:
                   prompts=load_prompt_records(args.data_dir), strict_account=args.strict_account,
                   xray=session.client("xray") if args.call_observability else None,
                   logs=session.client("logs") if args.call_observability else None,
-                  apigw=session.client("apigateway"), iam=session.client("iam"))
+                  apigw=session.client("apigateway"), iam=session.client("iam"),
+                  resolver_model_id=args.resolver_model_id, data_dir=args.data_dir)
     return report(results)
 
 

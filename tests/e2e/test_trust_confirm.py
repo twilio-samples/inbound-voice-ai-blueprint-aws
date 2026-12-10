@@ -35,7 +35,7 @@ def test_payment_confirm_no_does_not_pay_and_the_model_gets_cancelled(world: Wor
         assert env["status"] == CANCELLED_BY_CALLER and env["tool"] == "make_payment"
         assert env["data"] == {"executed": False, "answer": "no"} and env["completed"] is False
         assert [s["template"] for s in env["spoken"]] == [
-            "stepup.intro", "factor.ssn4", "factor.ack", "factor.otp", "stepup.success",
+            "stepup.intro", "stepup.ssn4", "factor.ack", "stepup.otp", "stepup.success",
             "confirm.make_payment", "confirm.cancelled", "common.anything_else"]
 
     world.agent.queue(tool("make_payment", "tu_pay1", **PAY),

@@ -10,8 +10,9 @@
     "ani_trust: accepted_verstat = StirVerstat values that make the caller ID trusted (a missing StirVerstat is untrusted); on_untrusted no_ani_match (default: an ANI match isn't a factor, so the caller is asked the next level's factors) | allow. Failed attempts from an untrusted ANI never count toward the per-customer lockout. untrusted_failure_limit (int 1..100, default 3) and untrusted_window_s (int 60..86400, default 3600, counted from the first failure): once a candidate customer has that many failures from untrusted ANIs in the window, every further untrusted attempt for that customer goes to a human with reason verification_risk, before any factor is asked (counts in the risk table, auth_service only; trusted callers never read or write them). An untrusted caller whose required factors include otp before a token exists also goes to verification_risk: no code is sent before login. Invalid or missing at run time: built-in defaults and an ERROR. A test stage may set on_untrusted allow.",
     "otp_unavailable: a one-time code goes only to the calling number when it is on file for the verified customer. When it can't (ANI withheld, malformed or not on file, or Verify can't deliver) the caller hears escalation.otp_unavailable and goes to the default support queue; the level reached is kept. There is no fallback to the phone on file.",
     "mask, per tool: {\"phrase_key\": \"mask.<tool>\"} = scripted catalog phrases the bridge may speak while the tool runs (absent = none). The tool's phrase pool is the catalog key phrase_key itself (if present) plus phrase_key.<n>, rotated within a call; a phrase may use {argument} placeholders for the tool's enum arguments, spoken through catalog arg.<argument>.<value> words. A tool row may add after_ms (0..10000, default masking.tool_after_ms: the phrase is spoken only if no answer has started by then) and handoff_wait_ms (0..10000). masking: after_ms (int 0..10000, built-in default 1000, seeded 1000, 0 = off) = speak mask.generic if a turn has said nothing by then; tool_after_ms (int 0..10000, built-in default 0, seeded 0: tool phrases play at once) = a tool's phrase delay when its row sets none; handoff_wait_ms (int 0..5000, default 2500) caps how long a hand-off waits for its phrase to finish; end_mode wait | immediate (default wait); chars_per_s (8..30, default 15) = the speaking-rate estimate; silence_timeout_ms (int, default 4000, 0 = off) = repeat the last message after this much caller silence; silence_max_repeats (int 0..5, default 2: three chances before the action); silence_action escalate | hangup (default escalate: a human with reason no_input; hangup: common.goodbye_no_input, then end the call); greeting_silence_timeout_ms (int 0..30000, default 7000, 0 = no repeat after it) = the silence timeout after the opening greeting of the call's first AI session, instead of silence_timeout_ms. Invalid at run time: a bad mask gives no phrase, a bad masking field its default, each with an ERROR.",
-    "slots: per-slot settings, seeded as pk = slot#<name> with the names in meta.slots. sensitive (bool, default false): the slot's words never reach the AI, the journal or the logs ([<name>] placeholder); allowed on every slot type. keypad_only (bool, default false): the slot's Gather takes keys only and never finishes early on partial speech. barge_in (bool, default true): whether the caller can cut the prompt. A factors entry takes its shape from factors.<name> and carries only these three; any other slot (yes_no) also carries slotType, constraints, promptKey, labelKey, maxRetries and flow (login | stepup | confirm). acceptSpokenFactors=false (deploy time) makes every factors slot keypad-only whatever its keypad_only. Seeding refuses a non-boolean. At run time a non-boolean loads as true and a factors entry with no slot# item loads sensitive: true (fail closed), each with an ERROR naming the item and field. sensitive alone decides what the AI gets: a non-sensitive slot's words reach it unchanged (ZIP in the seed), a sensitive one's answer becomes [<name>]. factors entries carry no sensitive (it moved here; seeding refuses it). The slot classifier still gets [digits] for every factors slot and every sensitive slot.",
+    "slots: per-slot settings, seeded as pk = slot#<name> with the names in meta.slots. sensitive (bool, default false): the slot's words never reach the AI, the journal or the logs ([<name>] placeholder); allowed on every slot type. keypad_only (bool, default false): the slot's Gather takes keys only and never finishes early on partial speech. barge_in (bool, default true): whether the caller can cut the prompt. A factors entry takes its shape from factors.<name> and carries only these three; any other slot (yes_no) also carries slotType, constraints, labelKey, maxRetries and flow (login | stepup | confirm). acceptSpokenFactors=false (deploy time) makes every factors slot keypad-only whatever its keypad_only. Seeding refuses a non-boolean. At run time a non-boolean loads as true and a factors entry with no slot# item loads sensitive: true (fail closed), each with an ERROR naming the item and field. sensitive alone decides what the AI gets: a non-sensitive slot's words reach it unchanged (ZIP in the seed), a sensitive one's answer becomes [<name>]. factors entries carry no sensitive (it moved here; seeding refuses it). The slot classifier still gets [digits] for every factors slot and every sensitive slot.",
     "slots, model-assisted resolution: every slot item may carry mode (deterministic | assisted | generative; absent = inherit) and confirm (when_inferred, the default: read back a value the model inferred | always | never). A choice slot carries options: [{value ([a-z][a-z0-9_]{0,31}, unique), aliases: {language: [phrases]}, dtmf? (one keypad digit; default: its position among the caller's options)}]; each option's spoken name is catalog option.<slot>.<value>. Seeding refuses an unknown mode, generative on a sensitive or non-choice slot, a bad confirm, and an alias or spoken name that normalizes to the same words for two options in one language. At run time a bad mode loads as deterministic (no model call) with an ERROR and slot_mode_invalid (alarmed); generative where it isn't allowed loads as assisted; a bad confirm loads as always; a bad option or a shared alias is dropped. card (the destination card of make_payment) is seeded with red, purple and rewards.",
+    "slotUses: where a slot is asked: id = <flow>.<slot> (flow login | stepup | confirm | keyed_login) or confirm.<tool> for a tool's yes/no confirmation. Each use names its slot, its prompts (catalog keys: initial, noInput1, noInput2, noMatch1, noMatch2; an unset noX2 falls back to noX1, an unset noX1 to initial) and may override the slot's resolverHint and resolverExamples for that use (per language, replacing the slot's). Seeded as pk = use#<id> with the ids in meta.uses; a seed writes them from this file. Seeding refuses a catalog key used by two uses, a key with no entry in a catalog language, a {value} in a re-ask text the slot's type doesn't provide, and a factor named in levels that no use asks.",
     "slot_resolution: default_mode (seeded assisted) is every slot's mode unless its flow (flows: {login | stepup | confirm: {mode}}) or the slot sets one; the most specific wins. The deploy-time ceiling slotModeCeiling caps it (effective = the more restrictive). generative_enabled (admin only, default false) is needed for generative, which applies only to non-sensitive choice slots. resolver_budget_ms (500..4000, default 2500): the whole resolver call. At run time a missing item, or a missing or invalid default_mode or flow mode, gives deterministic with an ERROR and slot_mode_invalid.",
     "human_leg: transcription (bool, default false) = on an escalation, start a transcription of the customer's call leg into the call's Orchestrator conversation, so the human leg is transcribed too. Seeded as pk = human_leg and rewritten by every reseed; read with the policy cache TTL, no deploy needed. A missing item or anything but true reads as off. agent_legs (bool, default true) = transcribe each agent's call leg separately so agent speech is credited to the human agent; false uses one both-tracks transcription. A missing or non-boolean value reads as true.",
     "memory: write (bool, default true) = write one recap per call to the verified customer's Memory profile (or the existing caller-ID profile for unverified callers); false writes nothing. Seeded as pk = memory and rewritten by every reseed; read with the policy cache TTL, no deploy needed. A missing item or a non-boolean value reads as true.",
@@ -44,7 +45,6 @@
       "constraints": {
         "length": 5
       },
-      "promptKey": "factor.zip",
       "labelKey": "label.zip",
       "maxRetries": 2,
       "channel": "dtmf"
@@ -54,7 +54,6 @@
       "constraints": {
         "length": 4
       },
-      "promptKey": "factor.ssn4",
       "labelKey": "label.ssn4",
       "maxRetries": 2,
       "channel": "dtmf"
@@ -64,7 +63,6 @@
       "constraints": {
         "length": 6
       },
-      "promptKey": "factor.otp",
       "labelKey": "label.otp",
       "maxRetries": 2,
       "channel": "verify_sms"
@@ -93,11 +91,10 @@
       "declinable": true
     },
     "phone": {
-      "slotType": "digits",
+      "slotType": "phone",
       "constraints": {
         "length": 10
       },
-      "promptKey": "login.phone_number",
       "labelKey": "label.phone",
       "maxRetries": 2,
       "sensitive": true,
@@ -118,7 +115,6 @@
     },
     "card": {
       "slotType": "choice",
-      "promptKey": "prompt.card",
       "labelKey": "label.card",
       "maxRetries": 2,
       "sensitive": false,
@@ -138,6 +134,89 @@
     "flows": {},
     "generative_enabled": false,
     "resolver_budget_ms": 2500
+  },
+  "slotUses": {
+    "login.zip": {
+      "slot": "zip",
+      "prompts": {
+        "initial": "login.zip",
+        "noInput1": "login.zip.no_match",
+        "noMatch1": "login.zip.no_match"
+      }
+    },
+    "login.ssn4": {
+      "slot": "ssn4",
+      "prompts": {
+        "initial": "login.ssn4",
+        "noInput1": "login.ssn4.no_match",
+        "noMatch1": "login.ssn4.no_match"
+      }
+    },
+    "login.otp": {
+      "slot": "otp",
+      "prompts": {
+        "initial": "login.otp",
+        "noInput1": "login.otp.no_match",
+        "noMatch1": "login.otp.no_match"
+      }
+    },
+    "stepup.zip": {
+      "slot": "zip",
+      "prompts": {
+        "initial": "stepup.zip",
+        "noInput1": "stepup.zip.no_match",
+        "noMatch1": "stepup.zip.no_match"
+      }
+    },
+    "stepup.ssn4": {
+      "slot": "ssn4",
+      "prompts": {
+        "initial": "stepup.ssn4",
+        "noInput1": "stepup.ssn4.no_match",
+        "noMatch1": "stepup.ssn4.no_match"
+      }
+    },
+    "stepup.otp": {
+      "slot": "otp",
+      "prompts": {
+        "initial": "stepup.otp",
+        "noInput1": "stepup.otp.no_match",
+        "noMatch1": "stepup.otp.no_match"
+      }
+    },
+    "keyed_login.phone": {
+      "slot": "phone",
+      "prompts": {
+        "initial": "keyed_login.phone",
+        "noInput1": "keyed_login.phone.no_match",
+        "noMatch1": "keyed_login.phone.no_match",
+        "noMatch2": "keyed_login.phone.no_match2"
+      }
+    },
+    "confirm.make_payment": {
+      "slot": "yes_no",
+      "prompts": {
+        "initial": "confirm.make_payment",
+        "noInput1": "confirm.make_payment.no_match",
+        "noMatch1": "confirm.make_payment.no_match"
+      }
+    },
+    "confirm.transfer_funds": {
+      "slot": "yes_no",
+      "prompts": {
+        "initial": "confirm.transfer_funds",
+        "noInput1": "confirm.transfer_funds.no_match",
+        "noMatch1": "confirm.transfer_funds.no_match"
+      }
+    },
+    "confirm.card": {
+      "slot": "card",
+      "prompts": {
+        "initial": "confirm.card",
+        "noInput1": "confirm.card.no_match",
+        "noMatch1": "confirm.card.no_match"
+      }
+    }
   },
   "tools": {
     "get_branch_hours": {

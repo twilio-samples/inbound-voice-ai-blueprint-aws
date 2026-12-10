@@ -1,0 +1,42 @@
+[
+  {
+    "turn": "confirm.yes_please#08",
+    "field": "spoken",
+    "change": "C5"
+  },
+  {
+    "turn": "confirm.yes_please#08",
+    "field": "verbs",
+    "change": "C5"
+  },
+  {
+    "turn": "confirm.yes_please#08",
+    "field": "gathers",
+    "change": "C5"
+  },
+  {
+    "turn": "confirm.yes_please#08",
+    "field": "relay",
+    "change": "C5"
+  },
+  {
+    "turn": "confirm.yes_please#08",
+    "field": "next",
+    "change": "C5"
+  },
+  {
+    "turn": "confirm.yes_please#08",
+    "field": "store",
+    "change": "C5"
+  },
+  {
+    "turn": "confirm.yes_please#08",
+    "field": "factor_answer",
+    "change": "C5"
+  },
+  {
+    "turn": "confirm.yes_please#08",
+    "field": "slot_resolution",
+    "change": "C5"
+  }
+]

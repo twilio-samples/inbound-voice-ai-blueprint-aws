@@ -117,12 +117,14 @@ from owlbank.slots import (
     BedrockResolver,
     Resolver,
     client_for_budget,
+    collector,
     dialog,
     generative,
     grounding,
     modes,
     resolver,
 )
+from owlbank.slots.types import choice, currency, date, digits, number, phone, registry, yes_no
 from owlbank.telemetry.settings import TelemetrySettings
 
 from . import calls, http
@@ -154,9 +156,10 @@ log = logging.getLogger(__name__)
 
 #: The ``owlbank.slots`` submodules a card answer uses, imported here so the import is paid at cold
 #: start: ``modes`` and ``generative`` are lazy attributes of the package (PEP 562), and
-#: ``dialog``, ``grounding`` and ``resolver`` are named so the guarantee doesn't rest on what
-#: ``app.py`` happens to import.
-SLOT_MODULES = (dialog, generative, grounding, modes, resolver)
+#: ``collector``, ``dialog``, ``grounding``, ``resolver``, the slot types and their registry are named so the
+#: guarantee doesn't rest on what ``app.py`` happens to import.
+SLOT_MODULES = (collector, dialog, generative, grounding, modes, resolver, registry,
+                digits, phone, yes_no, choice, currency, number, date)
 #: Catalog key prefixes read once at cold start: the options' spoken names and the slot
 #: questions (confirmations, disambiguation, corrections, keypad menus).
 PRELOAD_PREFIXES = ("option.", "slot.")

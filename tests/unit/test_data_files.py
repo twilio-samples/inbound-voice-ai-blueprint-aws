@@ -99,7 +99,7 @@ def test_handover_keys_present(langs_by_key: dict[str, set[str]]) -> None:
         "error.lookup_unavailable", "escalate.default", "escalate.fraud", "escalate.verify",
         "escalate.unavailable", "balance.read", "balance.read.pending", "balance.no_account",
         "common.anything_else", "common.one_moment", "command.repeat", "command.agent",
-        "command.cancel", "clarify.digits", "clarify.choice", "label.zip", "label.ssn4",
+        "command.cancel", "label.zip", "label.ssn4",
         "account.checking", "account.savings",
         "agent.system.haiku-5-5", "agent.system.haiku-4-5", "agent.system.sonnet-5-5",
         "escalation.verification_risk", "escalation.otp_unavailable",
@@ -237,7 +237,7 @@ def test_every_policy_phrase_key_is_in_catalog(policy: dict[str, Any], langs_by_
     keys: list[str] = [r["phrase_key"] for r in policy["tools"].values() if r["phrase_key"]]
     keys += [r["template_key"] for r in policy["tools"].values() if r.get("template_key")]
     keys += [r["phrase_key"] for r in policy["escalation"]["reasons"].values()]
-    keys += [f[k] for f in policy["factors"].values() for k in ("promptKey", "labelKey")]
+    keys += [f[k] for f in policy["factors"].values() for k in ("labelKey",)]
     keys += [r["mask"]["phrase_key"] for r in policy["tools"].values() if r.get("mask")]
     for key in keys:
         assert langs_by_key.get(key) == set(LANGS), key
