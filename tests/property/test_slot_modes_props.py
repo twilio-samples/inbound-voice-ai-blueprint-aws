@@ -29,7 +29,7 @@ from owlbank.policy import Policy
 from owlbank.slot_policy import FLOWS, MODES, Mode, ResolutionSettings, SlotSettings, mode_rank
 from owlbank.slots import modes
 from owlbank.slots.modes import INVALID, freeze, mode_decision, restrict
-from owlbank.slots.types import SlotDecl, SlotType
+from owlbank.slots.types import Decl
 from owlbank.store import MemoryStore
 
 DATA = Path(__file__).resolve().parents[2] / "data"
@@ -59,8 +59,8 @@ def _valid(v: object) -> bool:
 
 @st.composite
 def slots(draw: st.DrawFn) -> SlotSettings:
-    slot_type: SlotType = draw(st.sampled_from(["choice", "yes_no", "digits"]))
-    return SlotSettings(name="s", decl=SlotDecl(slot_type=slot_type), is_factor=False,
+    slot_type: str = draw(st.sampled_from(["choice", "yes_no", "digits"]))
+    return SlotSettings(name="s", decl=Decl(slot_type=slot_type), is_factor=False,
                         sensitive=draw(st.booleans()))
 
 

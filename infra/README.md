@@ -186,6 +186,7 @@ Stack order: Data, Network, Agent, BridgeImage, Bridge, Compute, Api, then the o
 | `wafApiRateLimit` | `2000` | API web ACL rate rule, requests per 5 minutes per IP. Sized for a test account, where Twilio calls from a handful of egress IPs at low volume. Every Twilio webhook shares those IPs, so a low per-IP limit throttles all calls at once: **production raises it after a load test**. The API stage throttling (50 rps, burst 100) is the volume control |
 | `wafManagedRuleMode` | `count` in `dev` and `test`, `block` in `prod` | `count` or `block` for the three AWS managed rule groups on every web ACL (CloudFront, API, public ALB). `count` runs them with override action Count, so nothing they match is blocked and the WAF logs show what would have been (the first deploy can't lose Twilio's handshake to a false positive). `block` enforces them, with `SizeRestrictions_BODY` set to Count on the CloudFront ACL and replaced by a path-scoped rule (`/webhook` may send more than 8 KB). The CloudFront ACL's body inspection limit is always 64 KB. How to read the logs and switch: production guide, section 3 |
 | `s3PublicAccessBlockMode` | `explicit` | `explicit` sets all four Block Public Access settings on every bucket the stacks create (the default and the recommendation; the shipped `cdk.json` leaves the key unset). `account` omits that property, for an account whose organization SCP (service control policy) denies `s3:PutBucketPublicAccessBlock`: S3's default for new buckets plus the account-level setting protect the bucket, and `preflight.py --post-deploy` verifies it. Anything else fails synth. Ownership enforced, no ACLs, SSL-only, encryption, and no public policy hold in both modes |
+| `manageApiGatewayAccountRole` | preflight's cached decision (`owlbank:apigw-account-role:<account>:<region>` in `infra/cdk.context.json`); the placeholder account: `false`; a real account with neither: synth fails | `true` or `false`: whether `OwlBankApi` creates the account's API Gateway CloudWatch logging role and the `AWS::ApiGateway::Account` setting (one per account and Region). The flag wins, except that `true` fails synth when preflight found a role that is not OwlBank's, and `false` fails synth when preflight found no working role (`none`). Both the Api and admin stages log, so API Gateway rejects them while the account has no logging role: let the stack manage it (`true`, or leave the flag out), or set a role in the account and rerun preflight. Both resources are always `Retain`. **`false` on an existing deployment is safe only after a deploy that already carries the `Retain` policy: deploy once with `true` (or the cached decision) first, because dropping the resources from a template whose deployed policy is still `Delete` makes CloudFormation delete the role and every other API in the Region loses its logs.** Preflight rewrites the cache on every run; run it with a `--region` that matches `cdk.json` |
 | `originVerifySecretVersion` | unset | CloudFront mode. Pins the `X-Origin-Verify` dynamic references to a secret version ID, so a rotated value is picked up on the next deploy (CloudFormation re-reads a dynamic reference only when the resource changes). See the production guide for the rotation steps |
 | `wafAlbRateLimit` | `1000` | ALB web ACL rate rule, requests per 5 minutes per IP. The same shared-egress caveat applies: raise it before load tests |
 | `wafCloudFrontRateLimit` | `10000` | CloudFront web ACL rate rule (CloudFront mode), requests per 5 minutes per IP. High on purpose, like the API's: Twilio's shared egress IPs carry every call |
@@ -199,6 +200,7 @@ Stack order: Data, Network, Agent, BridgeImage, Bridge, Compute, Api, then the o
 | `slotModeCeiling` | `assisted` | The most permissive slot mode this deployment allows: `deterministic`, `assisted` or `generative`; anything else fails synth. The effective mode of each slot is the more restrictive of this and the console's setting, which can only lower it. `deterministic`: the front door never calls Bedrock and its role has no Bedrock statement; `generative`: also needs the console's admin-only `generative_enabled`. `OWLBANK_SLOT_MODE_CEILING` on the front door and the admin API: deploy `OwlBankCompute` and `OwlBankAdmin` with the same value, and pass the same value to `preflight.py --slot-mode-ceiling`. Code review only: never in the console or the policy table (production guide, "How the IVR collects answers") |
 | `speechLog` | `on` | The speech log of Gather turns: `on` adds the turn's transcript to the front door's `factor_answer` line as `speech`, the value of a sensitive slot or a login factor replaced by its placeholder whatever `speechLogRedaction` says; `off` logs none. `OWLBANK_SPEECH_LOG` on the front door; anything but `on` or `off` fails synth. With redaction off, free text said at a non-sensitive prompt is logged as said (production guide, "The speech log of Gather turns") |
 | `speechLogRedaction` | `on` in every stage | `on`: that text also passes through the transcript redaction (the policy's `redaction` setting); a failed check logs `[withheld]`. `off` (for debugging) logs it after the placeholders only. One Comprehend call per spoken answer; no new IAM (the front door already has `comprehend:DetectPiiEntities`). `OWLBANK_SPEECH_LOG_REDACTION` on the front door; anything but `on` or `off` fails synth |
+| `slotDebug` | `false` | Debug content for troubleshooting slot resolution, `stage=dev` only: `true` (`-c slotDebug=true`) adds to each front-door `slot_trace` line of a resolver call, marked `debug: true`, the resolver's request, the caller's words and the model's reply, unredacted (the log handler's scrubs still apply). Nothing else gets it: not the journal, task attributes, Flex, the agent or Memory. Sets `OWLBANK_SLOT_DEBUG=1` and `OWLBANK_STAGE` on the front door only (deploy `OwlBankCompute`), which logs a WARN at start; `true` at any other stage fails synth, and a front door outside `dev` that gets the variable ignores it and logs an ERROR. Not sticky: the next `OwlBankCompute` deploy without it turns it off, which is how to end a debugging session. `scripts/resolver_trace.py <CallSid> --profile <profile>` prints a call's `slot_trace` lines and, with `--out <file>`, writes resolver cases drafted from the debug ones for you to complete. Anything but `true` or `false` fails synth |
 | `scriptedBargeIn` | `any` | How the caller may interrupt a scripted read-out spoken as the Conversation Relay greeting: `any`, `speech`, `dtmf`, `none` |
 | `reuseConversation` | `true` | One Orchestrator conversation per call. Sets the front door and the bridge together; see the production guide before switching it on a live system |
 | `speechTimeout` | `3` | The front door's Gather `speechTimeout` for spoken digits: whole seconds 1 to 10, or `auto` (which drops `speechModel`, so Twilio's default model is used). `OWLBANK_SPEECH_TIMEOUT` on the front door |
@@ -267,7 +269,7 @@ Every Lambda the stacks create (the Compute stack's functions and the admin API)
 
 ## The admin console (`OwlBankAdmin`)
 
-**Deploy order.** After `OwlBankData` (it reads the policy and catalog tables and the CMK by cross-stack reference) and `OwlBankApi` (which owns the account-level API Gateway CloudWatch role the admin stage logs with); `app_builder` declares both. The tables must be seeded ("First deploy", step 9) or the console's API answers 503 `not_seeded`. Group 3 of "First deploy" already deploys the console in `dev` and `test`; this command deploys it alone. From `infra`, with the flags written inline (the context rule):
+**Deploy order.** After `OwlBankData` (it reads the policy and catalog tables and the CMK by cross-stack reference) and `OwlBankApi` (which manages the account-level API Gateway CloudWatch role the admin stage logs with only when preflight or `manageApiGatewayAccountRole` says so; see "Context parameters"); `app_builder` declares both. The tables must be seeded ("First deploy", step 9) or the console's API answers 503 `not_seeded`. Group 3 of "First deploy" already deploys the console in `dev` and `test`; this command deploys it alone. From `infra`, with the flags written inline (the context rule):
 ```
 npx aws-cdk@2 deploy OwlBankAdmin --exclusively \
   -c accountId=$(aws sts get-caller-identity --query Account --output text --profile <profile>) \
@@ -315,7 +317,7 @@ AwsSolutions runs on every synth, and a finding without an acknowledgement fails
 | APIG4, COG4 | `POST /voice/*` | Twilio can't send SigV4, and a REST authorizer can't see the signed body. The handler checks `X-Twilio-Signature` and Basic credentials first, behind WAF and throttling |
 | COG4 | `GET /context/*` | Flex users aren't Cognito users. The Flex token authorizer is used instead |
 | APIG4, COG4 | `OPTIONS /context/*` | A CORS preflight can't carry the token. It returns no data |
-| IAM4 | API Gateway's CloudWatch role | The AWS-documented managed policy for API Gateway account logging |
+| IAM4 | API Gateway's CloudWatch role (only when the stack manages it) | The AWS-documented managed policy for API Gateway account logging |
 | IAM5 `Resource::*` | Lambda roles | X-Ray `PutTraceSegments` and `PutTelemetryRecords` have no resource-level permissions. On the front door also `comprehend:DetectPiiEntities` (the PII redactor), which has none either |
 | IAM5 `Resource::*` | Bridge task role | `comprehend:DetectPiiEntities` has no resource-level permissions |
 | IAM5 `bedrock:*::foundation-model/<model>` | Front door role and bridge task role | One specific model in any Region, only through the deployment's geography inference profile (`bedrock:InferenceProfileArn` condition). The profile picks the Region; direct invocation stays denied everywhere |
@@ -376,24 +378,45 @@ for `owlbank/twilio/auth-token`.
      --secret-string file://auth-token.json --profile <profile>
    ```
 
-3. **`scripts/populate_secrets.py`** (optional helper that validates before it writes and refuses a secret that is not under the customer-managed key). Dry run is the default; `--apply` writes. With no other option it asks for each value with no echo (`getpass`); `--only twilio_api_key` or `--only twilio_auth_token` (repeatable) asks for one. `--from-file PATH` reads `{"twilio_api_key": {...}, "twilio_auth_token": {...}}` instead and refuses a file that is readable by group or others (`chmod 600`); a missing entry is skipped. Neither mode prints a value.
+3. **`scripts/populate_secrets.py`** (optional helper that validates before it writes and refuses a secret that is not under the customer-managed key). Dry run is the default; `--apply` writes. Run it from the repository root. With no other option it asks for each value with no echo (`getpass`); `--only twilio_api_key` or `--only twilio_auth_token` (repeatable) asks for one. `--from-file PATH` reads `{"twilio_api_key": {...}, "twilio_auth_token": {...}}` instead and refuses a file that is readable by group or others (`chmod 600`); a missing entry is skipped. Neither mode prints a value.
+
+   The prompting form reads from the terminal, so run each command on its own, not pasted together with the next. Dry run, then write:
+
+   ```bash
+   uv run python scripts/populate_secrets.py --cdk-outputs infra/cdk-outputs.json
+   ```
 
    ```bash
    uv run python scripts/populate_secrets.py --cdk-outputs infra/cdk-outputs.json --apply
+   ```
+
+   The file form asks for nothing, so its two commands can go in one block (replace `twilio-secrets.json` with your file):
+
+   ```bash
+   uv run python scripts/populate_secrets.py --cdk-outputs infra/cdk-outputs.json --from-file twilio-secrets.json
    uv run python scripts/populate_secrets.py --cdk-outputs infra/cdk-outputs.json --from-file twilio-secrets.json --apply
    ```
 
-Then `uv run python scripts/check_secrets.py --cdk-outputs infra/cdk-outputs.json`: read-only; for each secret it reports set or placeholder, well formed or the field at fault, and the key type; exit 0 only if every secret it checks passes (a `PENDING` `context_api_key` is allowed unless `--strict`). It never prints a value.
+Then check the secrets:
+
+```bash
+uv run python scripts/check_secrets.py --cdk-outputs infra/cdk-outputs.json
+```
+
+The check is read-only; for each secret it reports set or placeholder, well formed or the field at fault, and the key type; exit 0 only if every secret it checks passes (a `PENDING` `context_api_key` is allowed unless `--strict`). It never prints a value.
 
 **Your own pipeline** (for example a vault sync) may write the two Twilio secrets instead. Its role needs `secretsmanager:PutSecretValue` on those two ARNs, and `kms:GenerateDataKey` and `kms:Decrypt` on the stack's CMK with the condition `kms:ViaService` = `secretsmanager.<region>.amazonaws.com`. Secrets Manager calls `GenerateDataKey` on the caller's behalf for every new value, and `Decrypt` when a `PutSecretValue` repeats an existing version (a retry with the same client request token), to check that the value is the same. It never calls `kms:Encrypt` for `PutSecretValue`, so don't grant it ("Secret encryption and decryption" in the Secrets Manager User Guide). Keep writers to that list: CloudTrail records every `PutSecretValue` (and `GetSecretValue`) with the caller, so a change is attributable.
 
 **When a new value takes effect.** The Lambdas read at runtime through `owlbank.secrets` and cache for 300 s, so a new value is in use at most 300 s after the write. The bridge reads only at start: on Fargate ECS injects the two Twilio secrets into the task as task-definition `secrets` when the task starts, so running tasks keep the old values until they are replaced; on `bridgeHosting=agentcore` each call's Runtime session reads them by ARN when it starts, so new calls get the new values and calls already in progress keep the old ones.
 
-To replace the Fargate bridge's tasks with ones that read the current values (rolling: the new task starts and passes its health check before the old one drains; if the new task can't start with the new value, the circuit breaker rolls back and the old task keeps serving):
+To replace the Fargate bridge's tasks with ones that read the current values (rolling: the new task starts and passes its health check before the old one drains; if the new task can't start with the new value, the circuit breaker rolls back and the old task keeps serving), run the commands below in order. Replace `<profile>` with your AWS CLI profile, and `<cluster>` and `<service>` with the names the first two commands print:
 
 ```bash
 aws ecs list-clusters --profile <profile>
 aws ecs list-services --cluster <cluster> --profile <profile>
+```
+
+```bash
 aws ecs update-service --cluster <cluster> --service <service> --force-new-deployment --profile <profile>
 aws ecs wait services-stable --cluster <cluster> --services <service> --profile <profile>
 ```
@@ -402,13 +425,37 @@ On `agentcore` there is nothing to restart: wait until the calls that started be
 
 **Rotation.** Managed Secrets Manager rotation doesn't cover third-party keys, so these are manual. Do them in a quiet period.
 
-1. *Twilio API key.* Create a new key in Twilio, write it with `populate_secrets.py --only twilio_api_key --apply` (or any way above), run `check_secrets.py`, force a new deployment of the bridge service (above) and wait until it is stable, make a test call, and only then, at least 300 s after the write, revoke the old key in Twilio. Revoking earlier breaks the running bridge task and the Lambdas' cached copy.
+1. *Twilio API key.* Create a new key in Twilio, write it (the first command below, or any way above), run the check (the second), force a new deployment of the bridge service (above) and wait until it is stable, make a test call, and only then, at least 300 s after the write, revoke the old key in Twilio. Revoking earlier breaks the running bridge task and the Lambdas' cached copy.
+
+    ```bash
+    uv run python scripts/populate_secrets.py --cdk-outputs infra/cdk-outputs.json --only twilio_api_key --apply
+    uv run python scripts/check_secrets.py --cdk-outputs infra/cdk-outputs.json
+    ```
+
+   The first command asks for the key's values with no echo, so run the two commands one at a time.
 2. *Auth Token.* In Twilio, create a secondary token and promote it (the secondary-token flow), then at once write the new token the same way and force a new deployment of the bridge service. Twilio signs with the new token from the promotion, so signature checks fail until the write reaches the front door (up to the 300 s cache) and the new bridge task is in service. Do the steps back to back.
 3. *Basic auth* (no downtime). The front door accepts the current password and, for an overlap after a rotation, the previous one; the Twilio signature check then uses the password that matched, because Twilio signed the URL it held. Order matters:
-   1. `uv run python scripts/populate_secrets.py --cdk-outputs infra/cdk-outputs.json --new-basic-password --apply` writes a new generated password, keeps the user and keeps the old password as the previous one for `--overlap-hours` (default 8: 2 to apply, 4 for the longest call, 2 margin), counted from the write. It prints the deadline by which step 3 must run. Neither password is echoed.
+   1. Write a new generated password. It keeps the user and keeps the old password as the previous one for `--overlap-hours` (default 8: 2 to apply, 4 for the longest call, 2 margin), counted from the write. It prints the deadline by which step 3 must run. Neither password is echoed.
+
+      ```bash
+      uv run python scripts/populate_secrets.py --cdk-outputs infra/cdk-outputs.json --new-basic-password --apply
+      ```
+
    2. Wait 60 s (the secret's cache lifetime). A callback that reaches an instance whose cache predates the write can be refused for at most that long.
-   3. Run `uv run python scripts/twilio_setup.py --phase post --account-sid AC... --phone-number <twilio-number> --cdk-outputs infra/cdk-outputs.json --apply` so the number's webhooks, the Orchestrator callbacks and, with Flex, the TaskRouter callbacks carry the new password. With Flex, add `--with-flex --taskrouter-events` to this command: otherwise TaskRouter's event callback URL keeps the old password and the events are refused after the overlap. Twilio keeps sending the old one until then, and TwiML already returned to a call in progress carries it.
-   4. Optional: end the overlap early with `populate_secrets.py --cdk-outputs infra/cdk-outputs.json --clear-previous-basic-password --apply` (the previous password stays accepted for up to 60 s more). The `twilio_basic_previous_accepted` log line (call-keyed, no password) shows when it is no longer in use; `check_secrets.py` reports an active previous password and its deadline.
+   3. Point the webhooks at the new password. Replace `AC...` with your Account SID and `<twilio-number>` with the number. The number's webhooks, the Orchestrator callbacks and, with Flex, the TaskRouter callbacks carry the new password. Twilio keeps sending the old one until then, and TwiML already returned to a call in progress carries it.
+
+      ```bash
+      uv run python scripts/twilio_setup.py --phase post --account-sid AC... --phone-number <twilio-number> --cdk-outputs infra/cdk-outputs.json --apply
+      ```
+
+      With Flex, add `--with-flex --taskrouter-events` to this command: otherwise TaskRouter's event callback URL keeps the old password and the events are refused after the overlap.
+   4. Optional: end the overlap early (the previous password stays accepted for up to 60 s more):
+
+      ```bash
+      uv run python scripts/populate_secrets.py --cdk-outputs infra/cdk-outputs.json --clear-previous-basic-password --apply
+      ```
+
+      The `twilio_basic_previous_accepted` log line (call-keyed, no password) shows when it is no longer in use; `check_secrets.py` reports an active previous password and its deadline.
    **Don't rotate twice inside one overlap.** The script warns but doesn't stop you: the second rotation drops the oldest password (at most two are ever accepted), so calls started before the first rotation can then lose callbacks. Finish `post --apply` first, or wait for the overlap to end. The bridge doesn't read this secret, so no bridge deployment is needed. Rotate after a screenshot or screen share that showed a webhook URL.
 
 ## First deploy
@@ -417,40 +464,136 @@ Run every `cdk` command with a deploy role: CDK deploy needs `iam:PassRole` on t
 
 **Why this order.** The bridge container calls Twilio at startup, so it needs real secret values (a task whose secret is still the generated placeholder cannot start: the JSON key is missing, the service rolls back, and the deploy fails) and the Twilio Conversation Configuration ID (`TWILIO_CONVERSATION_CONFIGURATION_ID`). But the webhooks need the API and relay domains, which exist only after the deploy. So Twilio setup is split (`twilio_setup.py --phase pre|post`) around the deploy, and the secrets are written after `OwlBankData` and before every stack that reads them. Phase pre needs the Twilio API key, so it runs after the secrets are written.
 
-1. **AWS credentials.** Sign in the way your organization does (an assumed role, an IAM Identity Center profile or credentials in the environment), then verify with `aws sts get-caller-identity`. Every later command uses these credentials.
-2. **Context.** Pass the account on the command line, never in a file: `-c accountId=$(aws sts get-caller-identity --query Account --output text)`. In `infra/cdk.json` set `region` (`us-east-1` without a domain); leave `modelIds` unset unless preflight says otherwise (`cdk.json` has none; step 3); `stage` is `dev` there. Keep phone numbers out of repository files and pass the Twilio number (E.164) on every deploy that includes `OwlBankBridge`: `-c twilioPhoneNumber=+1...`. Without it, on Fargate the bridge's tasks fail at start-up (`KeyError: 'TWILIO_PHONE_NUMBER'`) and the ECS circuit breaker rolls the deploy back (running tasks keep serving); with `bridgeHosting=agentcore` synth fails. Leave `bridgeDesiredCount` at `1`. Custom-domain mode only: also `domainName` and `certificateArn` (ACM, in the region). Leave `wafManagedRuleMode` unset (`count` in `dev`). To set the first console user, add `-c adminEmail=<email>` (optional; used in step 10; pass the same value every time, or leave it out once the first user exists). **If an organization SCP denies `s3:PutBucketPublicAccessBlock`** (the bootstrap in step 5 fails with AccessDenied on that action), `-c s3PublicAccessBlockMode=account` is required on every deploy, and step 5's bootstrap needs `--public-access-block-configuration false` (see the row in "Context parameters"); leave both out otherwise. Context flags are not remembered between deploys: every `cdk` command in this guide carries the full set (`accountId`, `twilioPhoneNumber` where `OwlBankBridge` is in the deploy, `adminEmail`, `s3PublicAccessBlockMode`, and any other `-c` you use).
-3. **Preflight (read-only).** `infra`: `uv run python scripts/preflight.py --profile <profile> --stage dev --slot-mode-ceiling <ceiling>` (`<ceiling>` is the `slotModeCeiling` you deploy; `assisted` by default). Model access must be on first: Console, **Bedrock**, **Model access** (Anthropic models ask once for a use-case form) for Claude Haiku 5.5, Claude Haiku 4.5 and Claude Sonnet 5.5, the default list, and the resolver's `us.anthropic.claude-haiku-5-5`; the preflight sends a one-token test request to each. If it prints `deploy with: -c modelIds=[...]` and the list differs from the default, add `"modelIds"` to `infra/cdk.json` or pass it on every Bridge and Compute deploy. It checks:
+1. **AWS credentials.** Sign in the way your organization does (an assumed role, an IAM Identity Center profile or credentials in the environment), then verify. Every later command uses these credentials.
+
+    ```bash
+    aws sts get-caller-identity
+    ```
+2. **Context.** This step runs no command; the flags go into the commands of steps 5 and 10. Pass the account on the command line, never in a file: `-c accountId=$(aws sts get-caller-identity --query Account --output text)`. In `infra/cdk.json` set `region` (`us-east-1` without a domain); leave `modelIds` unset unless preflight says otherwise (`cdk.json` has none; step 3); `stage` is `dev` there. Keep phone numbers out of repository files and pass the Twilio number (E.164) on every deploy that includes `OwlBankBridge`: `-c twilioPhoneNumber=+1...`. Without it, on Fargate the bridge's tasks fail at start-up (`KeyError: 'TWILIO_PHONE_NUMBER'`) and the ECS circuit breaker rolls the deploy back (running tasks keep serving); with `bridgeHosting=agentcore` synth fails. Leave `bridgeDesiredCount` at `1`. Custom-domain mode only: also `domainName` and `certificateArn` (ACM, in the region). Leave `wafManagedRuleMode` unset (`count` in `dev`). To set the first console user, add `-c adminEmail=<email>` (optional; used in step 10; pass the same value every time, or leave it out once the first user exists). **If an organization SCP denies `s3:PutBucketPublicAccessBlock`** (the bootstrap in step 5 fails with AccessDenied on that action), `-c s3PublicAccessBlockMode=account` is required on every deploy, and step 5's bootstrap needs `--public-access-block-configuration false` (see the row in "Context parameters"); leave both out otherwise. Context flags are not remembered between deploys: every `cdk` command in this guide carries the full set (`accountId`, `twilioPhoneNumber` where `OwlBankBridge` is in the deploy, `adminEmail`, `s3PublicAccessBlockMode`, and any other `-c` you use).
+3. **Preflight (read-only AWS calls).** Replace `<profile>` with your AWS CLI profile and `<ceiling>` with the `slotModeCeiling` you deploy (`assisted` by default):
+
+    ```bash
+    (cd infra && uv run python scripts/preflight.py --profile <profile> --stage dev --slot-mode-ceiling <ceiling>)
+    ```
+
+    Model access must be on first: Console, **Bedrock**, **Model access** (Anthropic models ask once for a use-case form) for Claude Haiku 5.5, Claude Haiku 4.5 and Claude Sonnet 5.5, the default list, and the resolver's `us.anthropic.claude-haiku-5-5`; the preflight sends a one-token test request to each. If it prints `deploy with: -c modelIds=[...]` and the list differs from the default, add `"modelIds"` to `infra/cdk.json` or pass it on every Bridge and Compute deploy. It checks:
    - account-level S3 Block Public Access (a FAIL here, like the CloudTrail WARN below, concerns a setting that may belong to someone else: ask the account owner and do not change account-wide settings in a shared account; `s3PublicAccessBlockMode=account` is for an SCP that denies the per-bucket setting and relies on this account-level one);
    - the inference profile's Regions and model access;
    - Bedrock model-invocation logging (FAIL if it delivers text in the deployment Region, whose setting applies wherever the `us.` profile runs the call; only a WARN with `--slot-mode-ceiling deterministic`, or with `--accept-text-logging` in dev or test);
+   - the API Gateway logging role (`GetAccount`, `ListRoles`): classifies the Region's role as `none`, `owlbank` or `other`, prints whether `OwlBankApi` manages it (`manageApiGatewayAccountRole=true` or `false`) and caches `{existing, manage}` in `infra/cdk.context.json` under `owlbank:apigw-account-role:<account>:<region>`. It rewrites the entry on every run, `--post-deploy` included, and synth reads it there, so `--region` must match `region` in `cdk.json`. For a reused (`other`) role it checks that the push-to-CloudWatch policy is attached or an inline policy allows `logs:CreateLogStream` and `logs:PutLogEvents`; under PowerUser the policy reads are denied, so that check WARNs. No line prints the role's name or ARN. A failing `GetAccount` WARNs, caches nothing and removes any decision an earlier run cached, so synth fails until preflight succeeds or you pass the flag on every `OwlBankApi` deploy (`false` only for an account that already has a working role);
    - a CloudTrail trail that logs management write events in the Region (WARN in `dev` and `test`, FAIL at `--stage prod`; the logging alarm needs it);
    - in CloudFront mode, that `cloudFrontOriginPrefixListId` is this Region's `com.amazonaws.global.cloudfront.origin-facing` list (`--prefix-list-id` if you changed the key, or `--no-prefix-list` in the custom-domain mode);
    - from the repository files only, that every model in the list to deploy has a validated system prompt in each catalog language (`data/prompt_validation.json`; pass `--model-params` as you deploy; prompt caching is not a validated parameter);
    - from the repository files only (the "Agent prompt texts" preflight check), that no published `agent.*` text breaks the placeholder allow-list (`agent.system.*`, the web-activity blocks and the unverified caller context have none; `agent.caller_context` has exactly `{firstName}`, `{memory}`, `{profile}`) and that every catalog language has both caller-context frames (the seed refuses the same).
 
    It prints the fix command for anything that fails.
-4. **Build the Lambda layer and set up a container client.** `infra`: `uv run python scripts/build_lambda_deps.py`; it worked when `infra/build/lambda-deps/python/twilio/` exists (without it the layer ships empty and the Lambdas fail at run time importing `twilio`). The CDK deploy builds the bridge image (step 10) with a container client. This guide uses Finch on macOS (AWS's open-source container client); elsewhere Docker works, with `CDK_DOCKER` unset. For Finch: `brew install finch`, `finch vm init`, then in the shell that runs `cdk deploy` set `export CDK_DOCKER=finch` (and, only if the build can't find the engine, `export DOCKER_HOST=unix:///Applications/Finch/lima/data/finch/sock/finch.sock`). Everything here is arm64 (Fargate, the Lambdas and an Apple Silicon Mac), so on an arm64 build host no emulation is involved. The bridge image is `linux/arm64`: on an Intel Mac or x86 Linux use Docker with buildx and install the emulation once with `docker run --privileged --rm tonistiigi/binfmt --install arm64`; the build is then slower. A local build works: `finch build --platform linux/arm64 -f src/tac_bridge/Dockerfile -t owlbank-tac-bridge:local .` from the repository root.
+4. **Build the Lambda layer and set up a container client.** Build the layer:
+
+    ```bash
+    (cd infra && uv run python scripts/build_lambda_deps.py)
+    ```
+
+    It worked when this directory exists (without it the layer ships empty and the Lambdas fail at run time importing `twilio`):
+
+    ```bash
+    ls -d infra/build/lambda-deps/python/twilio
+    ```
+
+    The CDK deploy builds the bridge image (step 10) with a container client. This guide uses Finch on macOS (AWS's open-source container client); elsewhere Docker works, with `CDK_DOCKER` unset. For Finch, install it once:
+
+    ```bash
+    brew install finch
+    finch vm init
+    ```
+
+    Then in the shell that runs `cdk deploy`, set the variable (step 10 does it too). Only if the build can't find the engine, also set `DOCKER_HOST`:
+
+    ```bash
+    export CDK_DOCKER=finch
+    export DOCKER_HOST=unix:///Applications/Finch/lima/data/finch/sock/finch.sock
+    ```
+
+    Everything here is arm64 (Fargate, the Lambdas and an Apple Silicon Mac), so on an arm64 build host no emulation is involved. The bridge image is `linux/arm64`: on an Intel Mac or x86 Linux use Docker with buildx and install the emulation once with `docker run --privileged --rm tonistiigi/binfmt --install arm64`; the build is then slower. A local build works, from the repository root:
+
+    ```bash
+    finch build --platform linux/arm64 -f src/tac_bridge/Dockerfile -t owlbank-tac-bridge:local .
+    ```
 5. **Bootstrap and deploy the Data stack first.**
-   - **5a. Bootstrap.** `infra`: `npx aws-cdk@2 bootstrap aws://$(aws sts get-caller-identity --query Account --output text)/<region> -c twilioOutputs=`, where `<region>` is `us-east-1` unless you set `domainName` (then the Region in `infra/cdk.json`, as in step 2). `npx` asks once to install the CLI package: answer `y`. If the SCP case in step 2 applies (an organization SCP denies `s3:PutBucketPublicAccessBlock`), add `-c s3PublicAccessBlockMode=account --public-access-block-configuration false`: the bootstrap bucket's own Block Public Access property would otherwise fail to create. If a failed bootstrap left the `CDKToolkit` stack in `ROLLBACK_COMPLETE`, delete that stack in CloudFormation (it holds nothing yet) and run the bootstrap again.
-   - **5b. Deploy the Data stack.** `infra`: `npx aws-cdk@2 deploy OwlBankData -c accountId=$(aws sts get-caller-identity --query Account --output text) -c twilioOutputs= --outputs-file cdk-outputs.json` (plus `-c s3PublicAccessBlockMode=account` in the SCP case); it also stops at a `(y/n)` approval prompt. This creates the CMK, the tables and the secrets, and nothing that reads them: `basic_auth` is generated by Secrets Manager (user `owlbank`, or `basicAuthUser`; a 48-character hex password no one sets or sees), and the two Twilio secrets hold a placeholder until step 6. The Data stack uses nothing from `twilioOutputs` until the recap writer turns on (step 10, once the file holds the Memory store), but synth builds the whole app and loads that file first, and `cdk.json` names `twilio.context.json`, which phase pre (step 7) writes: on a fresh clone the bootstrap and the deploy fail with `twilioOutputs file not found`. `-c twilioOutputs=` (empty) loads no file for the command: pass it on every bootstrap and on this deploy, drop it once the file exists, and don't pass it from step 8 on. The Data stack's token key policy changes at step 10, when the recap writer turns on; that is expected.
-6. **Write the two Twilio secrets, then check them** (see "Twilio secrets: the manual step" above for where each value comes from, the JSON shapes and the other ways to write them). `repo`: dry run, then `--apply`; the script prompts for each of the four values with no echo, in this order: Account SID, API key SID, API key secret, Auth Token (the prompts read `twilio_api_key account_sid:`, `twilio_api_key api_key:`, `twilio_api_key api_secret:` and `twilio_auth_token auth_token:`), also in the dry run, which validates their format and writes nothing:
-   `uv run python scripts/populate_secrets.py --cdk-outputs infra/cdk-outputs.json` (then `--apply`). Then `repo`: `uv run python scripts/check_secrets.py --cdk-outputs infra/cdk-outputs.json`, which must exit 0 (the secrets set, well formed and under the customer-managed key; no value is printed). It lists `context_api_key` as `PENDING`: that key is created by step 7, so this is expected here and doesn't fail the check. Do not go on until it passes.
+   - **5a. Bootstrap.** Replace `<region>` with `us-east-1`, unless you set `domainName` (then the Region in `infra/cdk.json`, as in step 2). `npx` asks once to install the CLI package: answer `y`.
+
+     ```bash
+     (cd infra && npx aws-cdk@2 bootstrap aws://$(aws sts get-caller-identity --query Account --output text)/<region> -c twilioOutputs=)
+     ```
+
+     If the SCP case in step 2 applies (an organization SCP denies `s3:PutBucketPublicAccessBlock`), add `-c s3PublicAccessBlockMode=account --public-access-block-configuration false` to the command: the bootstrap bucket's own Block Public Access property would otherwise fail to create. If a failed bootstrap left the `CDKToolkit` stack in `ROLLBACK_COMPLETE`, delete that stack in CloudFormation (it holds nothing yet) and run the bootstrap again.
+   - **5b. Deploy the Data stack.** Add `-c s3PublicAccessBlockMode=account` in the SCP case. The command also stops at a `(y/n)` approval prompt.
+
+     ```bash
+     (cd infra && npx aws-cdk@2 deploy OwlBankData -c "accountId=$(aws sts get-caller-identity --query Account --output text)" -c twilioOutputs= --outputs-file cdk-outputs.json)
+     ```
+
+     This creates the CMK, the tables and the secrets, and nothing that reads them: `basic_auth` is generated by Secrets Manager (user `owlbank`, or `basicAuthUser`; a 48-character hex password no one sets or sees), and the two Twilio secrets hold a placeholder until step 6. The Data stack uses nothing from `twilioOutputs` until the recap writer turns on (step 10, once the file holds the Memory store), but synth builds the whole app and loads that file first, and `cdk.json` names `twilio.context.json`, which phase pre (step 7) writes: on a fresh clone the bootstrap and the deploy fail with `twilioOutputs file not found`. `-c twilioOutputs=` (empty) loads no file for the command: pass it on every bootstrap and on this deploy, drop it once the file exists, and don't pass it from step 8 on. The Data stack's token key policy changes at step 10, when the recap writer turns on; that is expected.
+6. **Write the two Twilio secrets, then check them** (see "Twilio secrets: the manual step" above for where each value comes from, the JSON shapes and the other ways to write them). Dry run, then `--apply`; the script prompts for each of the four values with no echo, in this order: Account SID, API key SID, API key secret, Auth Token (the prompts read `twilio_api_key account_sid:`, `twilio_api_key api_key:`, `twilio_api_key api_secret:` and `twilio_auth_token auth_token:`), also in the dry run, which validates their format and writes nothing. Because the commands read from the terminal, run each one on its own, not pasted together with the next:
+
+    ```bash
+    uv run python scripts/populate_secrets.py --cdk-outputs infra/cdk-outputs.json
+    ```
+
+    ```bash
+    uv run python scripts/populate_secrets.py --cdk-outputs infra/cdk-outputs.json --apply
+    ```
+
+    Then the check:
+
+    ```bash
+    uv run python scripts/check_secrets.py --cdk-outputs infra/cdk-outputs.json
+    ```
+
+    It must exit 0 (the secrets set, well formed and under the customer-managed key; no value is printed). It lists `context_api_key` as `PENDING`: that key is created by step 7, so this is expected here and doesn't fail the check. Do not go on until it passes.
 7. **Twilio setup, phase pre (needs no domain).** Prerequisites:
    - **AI/ML Features Addendum.** The account owner must have accepted Twilio's AI/ML Features Addendum in the Console (Orchestration, Conversation Orchestrator, *Create a Conversation configuration*, tick the checkbox). **Accepting is enough: do not go on to create a configuration in the Console.** The script creates the real one, and one made by hand would carry capture rules that don't suit this flow. Without the acceptance, the Memory Store and Conversation Configuration steps fail with error 20003; wait 1 to 2 minutes after accepting.
    - **No Flex needed.** The default path makes no Flex or TaskRouter call. To add Flex later, see [docs/add-flex.md](../docs/add-flex.md): setup is re-run with `--with-flex` (and `--create-flex` if the account has no Flex yet), and the stacks are redeployed.
 
-   `repo`: `uv run python scripts/twilio_setup.py --phase pre --account-sid AC... --cdk-outputs infra/cdk-outputs.json [--dedicated-main-account]` (dry run), then the same with `--apply`. It reads the API key from Secrets Manager (phase pre reads both the API key and the Auth Token; the ARNs come from the Data stack's `Secret*` outputs), so steps 5 and 6 come first. It needs no phone number and no domain, and re-running it changes nothing. It:
+   Replace `AC...` with the Account SID of the account the blueprint runs in. Dry run, then the same command with `--apply`. On a main account add `--dedicated-main-account` to both.
+
+   ```bash
+   uv run python scripts/twilio_setup.py --phase pre --account-sid AC... --cdk-outputs infra/cdk-outputs.json
+   uv run python scripts/twilio_setup.py --phase pre --account-sid AC... --cdk-outputs infra/cdk-outputs.json --apply
+   ```
+
+   The script reads the API key from Secrets Manager (phase pre reads both the API key and the Auth Token; the ARNs come from the Data stack's `Secret*` outputs), so steps 5 and 6 come first. It needs no phone number and no domain, and re-running it changes nothing. It:
    - creates (or finds) the Verify service; with `--with-flex` only, also the TaskRouter queues and workflow, and the Flex agent skills (`en`, `es`, `fraud`, `disputes`, added to Flex's `taskrouter_skills`, keeping the existing ones; assigned to no worker);
    - creates the Memory Store and the Conversation Configuration (voice timeouts inactive 15 and closed 30 minutes, since Twilio needs inactive below closed; "on hangup" is `statusTimeouts: null`) **without status callbacks** (the Twilio API makes them optional; phase post sets them in step 13);
    - creates the Context API's Restricted key (TaskRouter `workspaces.tasks/read` and `workspaces.tasks.reservations/list` only) through `POST https://iam.twilio.com/v1/Keys` and writes it straight to `owlbank/twilio/context-api-key`, never printing it. Twilio's Key resource doesn't accept a Standard key, so this one request uses the Auth Token from `owlbank/twilio/auth-token`. A secret that already holds a key is left as it is (`--rotate-restricted-keys` makes a new one and names the old key to delete); `--skip-context-api-key` leaves it out;
    - writes `infra/twilio.context.json` with `verifyServiceSid`, `conversationConfigurationId` and `memoryStoreId` (and `workspaceSid`, `workflowSid` and `queueSids` with `--with-flex`). Flex mode is one thing: the file has both SIDs or neither, and synth fails with a message to re-run setup with `--with-flex` if only one is there.
 
-   **When the `--apply` run finishes, run `uv run python scripts/check_secrets.py --cdk-outputs infra/cdk-outputs.json --strict`**: it must exit 0 with `context_api_key` now `ok` (with `--strict` a `PENDING` key fails). If you skipped the key with `--skip-context-api-key`, set `contextApiRestrictedKey` to `off`, or run this check without `--strict`.
-8. **Point the stacks at the file.** Leave `"twilioOutputs": "twilio.context.json"` in `infra/cdk.json` (the shipped value). Then `infra`: `uv run python scripts/preflight.py --profile <profile> --stage dev --before-bridge --slot-mode-ceiling <ceiling>` (the value you chose in step 3, `assisted` by default; add `--accept-text-logging` if step 3 needed it). It checks that the two Twilio secrets hold a written value and that the generated Basic secret exists with a current version (judged from version stages; no value is read; step 6's `check_secrets.py` checked the values), that `owlbank/twilio/context-api-key` has been written (when that secret exists), and that `twilio.context.json` has the Verify service and Conversation Configuration IDs. Do not go on until it passes.
-9. **Seed the policy, prompt catalog and demo customers, before the bridge starts.** The bridge loads the policy table and catalog at startup and exits with `policy table has no meta item` if they are empty, so the ECS service never becomes healthy. The tables exist after step 5, so seed now: `repo`: `uv run python scripts/seed.py --stage dev --cdk-outputs infra/cdk-outputs.json --developer-phone <your-mobile> --developer-factor zip=NNNNN` (the dry run), then the same with `--apply`. `<your-mobile>` is your own mobile number in E.164 form, the phone you call from; use your own ZIP (without it the demo ZIP is 94105); set `AWS_DEFAULT_REGION` if the profile has none. Re-running is safe, but a plain seed writes the fixtures only if they are absent: to reset the demo customers, or to apply a `--developer-factor` you add later, add `--reseed` (see "What a reseed keeps").
-10. **Deploy the other stacks, in three commands.** **The Api stack replaces the account's per-Region API Gateway CloudWatch logging role (`cloud_watch_role=True` in `api_stack.py`), and `destroy` removes it: do not deploy in an account whose other APIs rely on that role.** `infra`: put the flags in an array once, (a plain variable reaches the CDK as one argument and the context is lost). `<twilio-number>` is the Twilio number you bought (E.164, the one you pass to `twilio_setup.py --phone-number`); `<admin-email>` is the address of the console's first user:
+   **When the `--apply` run finishes, run the strict secrets check:**
+
+   ```bash
+   uv run python scripts/check_secrets.py --cdk-outputs infra/cdk-outputs.json --strict
+   ```
+
+   It must exit 0 with `context_api_key` now `ok` (with `--strict` a `PENDING` key fails). If you skipped the key with `--skip-context-api-key`, set `contextApiRestrictedKey` to `off`, or run this check without `--strict`.
+8. **Point the stacks at the file.** Leave `"twilioOutputs": "twilio.context.json"` in `infra/cdk.json` (the shipped value). Then run the check, with `<ceiling>` the value you chose in step 3 (`assisted` by default; add `--accept-text-logging` if step 3 needed it):
+
+    ```bash
+    (cd infra && uv run python scripts/preflight.py --profile <profile> --stage dev --before-bridge --slot-mode-ceiling <ceiling>)
+    ```
+
+    It checks that the two Twilio secrets hold a written value and that the generated Basic secret exists with a current version (judged from version stages; no value is read; step 6's `check_secrets.py` checked the values), that `owlbank/twilio/context-api-key` has been written (when that secret exists), and that `twilio.context.json` has the Verify service and Conversation Configuration IDs. Do not go on until it passes.
+9. **Seed the policy, prompt catalog and demo customers, before the bridge starts.** The bridge loads the policy table and catalog at startup and exits with `policy table has no meta item` if they are empty, so the ECS service never becomes healthy. The tables exist after step 5, so seed now. `<your-mobile>` is your own mobile number in E.164 form, the phone you call from; `NNNNN` is your own ZIP (without it the demo ZIP is 94105); set `AWS_DEFAULT_REGION` if the profile has none. Dry run, then the same with `--apply`:
+
+    ```bash
+    uv run python scripts/seed.py --stage dev --cdk-outputs infra/cdk-outputs.json --developer-phone <your-mobile> --developer-factor zip=NNNNN
+    uv run python scripts/seed.py --stage dev --cdk-outputs infra/cdk-outputs.json --developer-phone <your-mobile> --developer-factor zip=NNNNN --apply
+    ```
+
+    Re-running is safe, but a plain seed writes the fixtures only if they are absent: to reset the demo customers, or to apply a `--developer-factor` you add later, add `--reseed` (see "What a reseed keeps").
+10. **Deploy the other stacks, in three commands.** Preflight decides whether the Api stack manages the account's API Gateway logging role (step 3 caches the decision for synth); the stack never replaces a role that is not OwlBank's, and `destroy` keeps the role. Put the flags in an array once (a plain variable reaches the CDK as one argument and the context is lost), and run all three commands from `infra/` in the same shell. `<twilio-number>` is the Twilio number you bought (E.164, the one you pass to `twilio_setup.py --phone-number`); `<admin-email>` is the address of the console's first user:
+
     ```bash
     export CDK_DOCKER=finch
+    cd infra
     flags=(
       -c "accountId=$(aws sts get-caller-identity --query Account --output text)"
       -c "twilioPhoneNumber=<twilio-number>"
@@ -459,17 +602,74 @@ Run every `cdk` command with a deploy role: CDK deploy needs `iam:PassRole` on t
     ```
     Set `CDK_DOCKER=finch` only with Finch (step 4); with Docker leave it unset. If you need any of these (the context rule), add them as extra lines inside the parentheses: `-c s3PublicAccessBlockMode=account` (your organization's SCP denies the per-bucket setting), `-c lambdaProvisionedConcurrency=0` (a low Lambda concurrency quota), `-c adminConsole=false` (then leave `OwlBankAdmin` out of the third command), `-c slotModeCeiling=deterministic` (if step 3 chose it).
 
-    Run `diff` for each group, read what it prints, then `deploy`:
+    Run `diff` for each group, read what it prints, then `deploy`. Command 1:
+
+    ```bash
+    npx aws-cdk@2 diff OwlBankData OwlBankAgent OwlBankNetwork OwlBankBridgeImage --exclusively "${flags[@]}"
     ```
+
+    ```bash
     npx aws-cdk@2 deploy OwlBankData OwlBankAgent OwlBankNetwork OwlBankBridgeImage --exclusively "${flags[@]}" --outputs-file cdk-outputs-1.json
+    ```
+
+    Command 2:
+
+    ```bash
+    npx aws-cdk@2 diff OwlBankBridge --exclusively "${flags[@]}"
+    ```
+
+    ```bash
     npx aws-cdk@2 deploy OwlBankBridge --exclusively "${flags[@]}" --outputs-file cdk-outputs-2.json
+    ```
+
+    Command 3:
+
+    ```bash
+    npx aws-cdk@2 diff OwlBankCompute OwlBankApi OwlBankAdmin --exclusively "${flags[@]}"
+    ```
+
+    ```bash
     npx aws-cdk@2 deploy OwlBankCompute OwlBankApi OwlBankAdmin --exclusively "${flags[@]}" --outputs-file cdk-outputs-3.json
     ```
-    Order matters (Compute needs Bridge, Api needs Compute, Admin needs Api), and each `--outputs-file` replaces its file: merge the three into `cdk-outputs.json` as the root README's step 10 shows. The approval prompt (`Do you wish to deploy these changes? (y/n)`) can scroll away behind the image build output, which makes a command look hung: search the terminal for `(y/n)`.
+
+    Order matters (Compute needs Bridge, Api needs Compute, Admin needs Api), and each `--outputs-file` replaces its file: merge the three into `cdk-outputs.json` (run from `infra/`; the first file keeps step 5's output), then return to the repository root:
+
+    ```bash
+    uv run python -c "import json,sys; d={}; [d.update(json.load(open(f))) for f in sys.argv[1:]]; json.dump(d, open('cdk-outputs.json', 'w'), indent=2)" cdk-outputs.json cdk-outputs-1.json cdk-outputs-2.json cdk-outputs-3.json
+    cd ..
+    ```
+
+    The approval prompt (`Do you wish to deploy these changes? (y/n)`) can scroll away behind the image build output, which makes a command look hung: search the terminal for `(y/n)`.
     In `dev` and `test` in `us-east-1`, the third group includes `OwlBankAdmin` (`adminConsole` defaults to true there): `adminEmail` creates the console's first user (command line only, see "The admin console"); pass `-c adminConsole=false` instead to leave the console out, and then remove `OwlBankAdmin` from the third command. Add every other `-c` flag you use (the context rule). The CDK deploys in dependency order: Network, Agent, BridgeImage, Bridge, Compute, Api, then Admin (Data was deployed in step 5 and is updated again in the first command). The first CloudFront distribution and VPC origin typically take 15 minutes or more. The bridge starts with real secrets and the configuration ID, so `bridgeDesiredCount` stays `1` (`0` is only for deploying the Bridge stack before step 6; see `bridgeDesiredCount`). Custom-domain mode only: point DNS, `voice.<domain>` to `ApiDomainTarget` and `relay.<domain>` to `AlbDnsName`.
-11. **Post-deploy checks.** `repo`: `uv run python scripts/check_secrets.py --cdk-outputs infra/cdk-outputs.json --strict` again (exit 0; it catches a key or permission change. It can't tell whether CloudFormation regenerated the Basic password, since a regenerated one is just as well formed: when `cdk diff` showed a change to the Basic secret's generator, run step 13 after this deploy so Twilio's URLs carry the current value). `infra`: `uv run python scripts/preflight.py --profile <profile> --stage dev --post-deploy --slot-mode-ceiling <ceiling>` (the value you chose in step 3, `assisted` by default). It checks that every S3 bucket of the `OwlBank*` stacks and of `CDKToolkit` (found through CloudFormation) reads Block Public Access all four on, `BucketOwnerEnforced` and policy not public, and that none of Access Analyzer's ACTIVE findings is on the blueprint's own resources (the resources of its CloudFormation stacks; findings on other resources in a shared account are reported as a note with their count, and `--strict-account` fails on any); it repeats the invocation-logging and CloudTrail checks, so pass the same `--slot-mode-ceiling`. A failure here is a deploy-checklist failure, most of all in `account` mode, where the template doesn't set Block Public Access.
-12. **Live resolver check** (after every deploy whose `slotModeCeiling` isn't `deterministic`). `repo`: `uv run python scripts/check_resolver.py --profile <profile>` (add `--model-id` if you set `resolverModelId`, and `--region` outside `us-east-1`). It makes one untimed warm-up call, then one real Converse call per resolver tool (`resolve_answer`, `resolve_answer_generative`), built by the resolver's own request code with a fixed synthetic `ssn4` reply and the front door's client settings, and prints one line per tool: latency, Bedrock's `latencyMs`, tokens, PASS or FAIL and why. Exit 1 if Bedrock refuses a request (a `ValidationException` on the tool schema, which unit tests can't catch), the reply isn't a valid tool call with the value `7777`, or a call takes longer than `--budget-ms` (default 2500, the resolver budget). Like the bench, it refuses (exit 2) while invocation logging delivers text in the Region; `--accept-text-logging` runs anyway with a warning, **in dev or test only**. Three Bedrock calls (one warm-up); no caller data.
-13. **Twilio setup, phase post (the webhooks).** `repo`: first `uv run python scripts/twilio_setup.py --phase post --account-sid AC... --phone-number +1... --cdk-outputs infra/cdk-outputs.json --check`, which only reads and prints what Twilio holds today (account status, the number's current webhooks with credentials masked, and its voice application, which would override the voice URL). The dry run makes no Twilio call, so it proves only that the arguments are accepted. Then the same command without `--check` (dry run), then `--apply` (which prints the number's previous webhooks, credentials masked, before replacing them). On a main account add `--dedicated-main-account`. It points the number's voice webhook at the API's default URL with the Basic credentials and the stage (`https://<id>.execute-api.<region>.amazonaws.com/v1/voice/incoming`), sets the Conversation Configuration's status callbacks to `https://<RelayDomain>/webhook` (no credentials: that route is signature-only), then reads both back and checks that the configuration is the one in `twilio.context.json`, the one the bridge was deployed with. It merges its result into `infra/twilio.context.json`. No redeploy is needed.
+11. **Post-deploy checks.** Run both from the repository root, with `<ceiling>` the value you chose in step 3 (`assisted` by default):
+
+    ```bash
+    uv run python scripts/check_secrets.py --cdk-outputs infra/cdk-outputs.json --strict
+    (cd infra && uv run python scripts/preflight.py --profile <profile> --stage dev --post-deploy --slot-mode-ceiling <ceiling>)
+    ```
+
+    The first command is the strict secrets check again (exit 0; it catches a key or permission change. It can't tell whether CloudFormation regenerated the Basic password, since a regenerated one is just as well formed: when `cdk diff` showed a change to the Basic secret's generator, run step 13 after this deploy so Twilio's URLs carry the current value). The preflight checks that every S3 bucket of the `OwlBank*` stacks and of `CDKToolkit` (found through CloudFormation) reads Block Public Access all four on, `BucketOwnerEnforced` and policy not public, and that none of Access Analyzer's ACTIVE findings is on the blueprint's own resources (the resources of its CloudFormation stacks; findings on other resources in a shared account are reported as a note with their count, and `--strict-account` fails on any); it repeats the invocation-logging and CloudTrail checks, so pass the same `--slot-mode-ceiling`. A failure here is a deploy-checklist failure, most of all in `account` mode, where the template doesn't set Block Public Access.
+12. **Live resolver check** (after every deploy whose `slotModeCeiling` isn't `deterministic`). Add `--model-id` if you set `resolverModelId`, and `--region` outside `us-east-1`:
+
+    ```bash
+    uv run python scripts/check_resolver.py --profile <profile>
+    ```
+
+    It makes one untimed warm-up call, then one real Converse call per resolver tool (`resolve_answer`, `resolve_answer_generative`), built by the resolver's own request code with a fixed synthetic `ssn4` reply and the front door's client settings, and prints one line per tool: latency, Bedrock's `latencyMs`, tokens, PASS or FAIL and why. Exit 1 if Bedrock refuses a request (a `ValidationException` on the tool schema, which unit tests can't catch), the reply isn't a valid tool call with the value `7777`, or a call takes longer than `--budget-ms` (default 2500, the resolver budget). Like the bench, it refuses (exit 2) while invocation logging delivers text in the Region; `--accept-text-logging` runs anyway with a warning, **in dev or test only**. Three Bedrock calls (one warm-up); no caller data.
+13. **Twilio setup, phase post (the webhooks).** Replace `AC...` with your Account SID and `<twilio-number>` with the number. First the read-only check, which only reads and prints what Twilio holds today (account status, the number's current webhooks with credentials masked, and its voice application, which would override the voice URL):
+
+    ```bash
+    uv run python scripts/twilio_setup.py --phase post --account-sid AC... --phone-number <twilio-number> --cdk-outputs infra/cdk-outputs.json --check
+    ```
+
+    The dry run makes no Twilio call, so it proves only that the arguments are accepted. Then the same command without `--check` (dry run), then with `--apply` (which prints the number's previous webhooks, credentials masked, before replacing them). On a main account add `--dedicated-main-account` to both.
+
+    ```bash
+    uv run python scripts/twilio_setup.py --phase post --account-sid AC... --phone-number <twilio-number> --cdk-outputs infra/cdk-outputs.json
+    uv run python scripts/twilio_setup.py --phase post --account-sid AC... --phone-number <twilio-number> --cdk-outputs infra/cdk-outputs.json --apply
+    ```
+
+    The script points the number's voice webhook at the API's default URL with the Basic credentials and the stage (`https://<id>.execute-api.<region>.amazonaws.com/v1/voice/incoming`), sets the Conversation Configuration's status callbacks to `https://<RelayDomain>/webhook` (no credentials: that route is signature-only), then reads both back and checks that the configuration is the one in `twilio.context.json`, the one the bridge was deployed with. It merges its result into `infra/twilio.context.json`. No redeploy is needed.
 14. **Real calls and first-deploy checks.** Make the three core test calls (balance, a payment with step-up, a request for a person; the script is under "Test call script" below), then sign in to the admin console (`ConsoleUrl`). Without Flex the third call ends after the briefing; nothing is queued. To send escalations to Flex agents instead, follow [docs/add-flex.md](../docs/add-flex.md) (it covers the agent skills, the Flex plugin and the redeploy). Then check what offline tests can't:
     - CloudFront mode: the origin header resolves and the ALB forwards; read the WAF logs in `count` mode and then decide on `wafManagedRuleMode=block`; WebSocket idle time and end-to-end TLS;
     - the model sees the inline tools and no `shell` (the `strands_model_call` and `gateway_tools_dropped` log lines);
@@ -495,7 +695,7 @@ Run each step against a dev or test account first. Bridge, Compute and Data chan
 
 **Steps.**
 1. **AWS credentials.** Sign in the way your organization does (SSO, an assumed role or access keys in the environment), then verify with `aws sts get-caller-identity` (add `--profile <profile>` if you use one). Every later command, and `--profile` where a script takes it, uses these credentials.
-2. **Preflight (read-only, except the AZ cache).** `infra`: `uv run python scripts/preflight.py --profile <profile> --stage dev --agentcore` (add `--agentcore-session-quota <n>` if you set `agentcoreSessionQuota`, and `--availability-zones <a>,<b>` if you set `availabilityZones`). It fails if the Region doesn't offer AgentCore Runtime, prints the active-session and new-session-rate quotas next to the sizing rule ("active sessions >= peak concurrent calls + calls in IVR; new-session rate >= peak call arrivals per second"), warns if `agentcoreSessionQuota` differs, caches the AZ map in `infra/cdk.context.json` and checks the VPC's AZ IDs (VPC mode). A FAIL on the AZs: set `availabilityZones` (replaces the VPC) or use `agentcoreNetworkMode=public`.
+2. **Preflight (read-only AWS calls; it writes the AZ map and the API Gateway logging role decision to `infra/cdk.context.json`).** `infra`: `uv run python scripts/preflight.py --profile <profile> --stage dev --agentcore` (add `--agentcore-session-quota <n>` if you set `agentcoreSessionQuota`, and `--availability-zones <a>,<b>` if you set `availabilityZones`). It fails if the Region doesn't offer AgentCore Runtime, prints the active-session and new-session-rate quotas next to the sizing rule ("active sessions >= peak concurrent calls + calls in IVR; new-session rate >= peak call arrivals per second"), warns if `agentcoreSessionQuota` differs, caches the AZ map in `infra/cdk.context.json` and checks the VPC's AZ IDs (VPC mode). A FAIL on the AZs: set `availabilityZones` (replaces the VPC) or use `agentcoreNetworkMode=public`.
 3. **The image repository.** `OwlBankBridgeImage` is in the app on both hostings, and group 1 of "First deploy" created it; its outputs are in `infra/cdk-outputs.json`.
 4. **Build and push the image.** Commit first: a dirty working tree is refused (the tag is `git-<12-hex commit>` and tags are immutable). `repo`: `export CDK_DOCKER=finch` (the script then uses Finch; `--cli docker|finch` overrides), then `uv run python infra/scripts/push_bridge_image.py --outputs infra/cdk-outputs.json --profile <profile>` (dry run: checks the tree, prints the commands), then the same with `--apply`. It builds `src/tac_bridge/Dockerfile` for `linux/arm64`, pushes it, and prints the digest (`sha256:...`). `--repository-uri <uri>` names the repository instead of `--outputs`.
 5. **Bridge, Compute and Api, in one command.** `infra`:
@@ -540,8 +740,9 @@ What to deploy for each kind of change (all from `infra`, with `CDK_DOCKER=finch
 |---|---|---|
 | `data/prompt_catalog.json`, `data/policy.json`, `data/fixtures.json` | No stack: `repo`: `uv run python scripts/seed.py --stage dev --cdk-outputs infra/cdk-outputs.json --developer-phone +1... --developer-factor zip=NNNNN --reseed` (dry run), then `--apply` | Running code picks it up within 60 s (catalog and policy caches). What the reseed keeps and overwrites: "What a reseed keeps" below |
 | Masking and silence values only | No stack, no seed: the admin console, or `scripts/masking.py` (runbook, "Tuning latency masking") | Within 60 s, on the next turn |
+| API Gateway logging role (`manageApiGatewayAccountRole`) | `OwlBankApi` | Run `preflight.py --region <the cdk.json region>` first: synth reads the decision it caches, and with no cached decision and no flag a real account fails synth with `ApiRoleDecisionError`, which names the key, the command and the flag (run preflight, or pass `-c manageApiGatewayAccountRole=true\|false`). Migration order for a deployment that already has the role: deploy `OwlBankApi` once with `true` (or the cached decision) so the `Retain` policy is in the deployed template; only then is `false` safe. A cached `other` role with `true` fails synth. A cached `none` with `false` fails synth too: let the stack manage the role, or set one in the account and rerun preflight (also rerun it if the `none` predates your first `OwlBankApi` deploy). Pass the same value on every `OwlBankApi` deploy |
 | Bridge code (`src/tac_bridge/`) | `OwlBankBridge` | Builds the arm64 image with Finch; a rolling task replacement, typically 3 to 4 minutes |
-| Lambda code or front-door settings (`acceptSpokenFactors`, `scriptedBargeIn`, `speechTimeout`, `confirmSpeechTimeout`, `keypadTimeout`, `earlyDigits`, `speechLog`, `speechLogRedaction`, Lambda memory) | `OwlBankCompute` | Typically about 8 minutes: provisioned concurrency is re-created on the new version. Calls keep working on the old version until it is `READY`. `acceptSpokenFactors` also goes to `OwlBankAdmin` (the console and its audit entry): deploy both with the same value |
+| Lambda code or front-door settings (`acceptSpokenFactors`, `scriptedBargeIn`, `speechTimeout`, `confirmSpeechTimeout`, `keypadTimeout`, `earlyDigits`, `speechLog`, `speechLogRedaction`, `slotDebug`, Lambda memory) | `OwlBankCompute` | Typically about 8 minutes: provisioned concurrency is re-created on the new version. Calls keep working on the old version until it is `READY`. `acceptSpokenFactors` also goes to `OwlBankAdmin` (the console and its audit entry): deploy both with the same value |
 | `slotModeCeiling` (and the resolver's `resolverModelId`, Compute only) | `OwlBankCompute OwlBankAdmin`, with the same ceiling | Run `preflight.py --slot-mode-ceiling <value>` first. A change to or from `deterministic` adds or removes the front door role's `SlotResolver` statement: an IAM change, so an administrator-level role. A flow already running keeps its modes, except that a lower ceiling applies at once. Pass a non-default value on every Compute and Admin deploy. After the deploy (ceiling not `deterministic`), run `scripts/check_resolver.py` ("First deploy", step 12) |
 | Call observability: `callObservability` and `traceSampleRate` | `OwlBankBridge OwlBankCompute OwlBankApi` (`OwlBankData` too with `tracesEnableTransactionSearch=true`) | Run `build_lambda_deps.py` and `preflight.py` first. Pass the same values on every deploy of these stacks. Turning it off removes the traces group, its key and the alarms in one pass (retained at `stage=prod`). The front door's provisioned concurrency is re-created on the Compute deploy |
 | Call observability: `traceContent`, `traceContentRetentionDays`, the alarm ceilings | `OwlBankBridge` | A rolling task replacement. `traceContent` is read by the bridge only. Runbook, "Call observability", for changing it and back |
@@ -555,9 +756,16 @@ What to deploy for each kind of change (all from `infra`, with `CDK_DOCKER=finch
 | The hosting (`bridgeHosting`, `agentcoreNetworkMode`) | `OwlBankBridge OwlBankCompute OwlBankApi` together, then `twilio_setup.py --phase post` | "Deploying `bridgeHosting=agentcore`, and switching back" above; hazards below |
 | `agentcoreIdleTimeoutSeconds` | `OwlBankBridge` (with all the agentcore `-c` values) | A Runtime update |
 
+To reseed (the first row), replace `<your-mobile>` and `NNNNN` as in "First deploy", step 9. Dry run first, then `--apply`:
+
+```bash
+uv run python scripts/seed.py --stage dev --cdk-outputs infra/cdk-outputs.json --developer-phone <your-mobile> --developer-factor zip=NNNNN --reseed
+uv run python scripts/seed.py --stage dev --cdk-outputs infra/cdk-outputs.json --developer-phone <your-mobile> --developer-factor zip=NNNNN --reseed --apply
+```
+
 **What a reseed keeps.** `scripts/seed.py --reseed` (dry run first, then `--apply`) keeps the live values of these settings and prints each one that differs from the file; an `--overwrite-*` flag writes the file's value instead:
 - **Masking** (`--overwrite-masking`): the `masking` item, silence fields included, and each tool's `mask`. It prints each difference as field, live value, seed-file value. A field missing from the table stays unset, and the bridge then uses its built-in default (the same values as `policy.json`).
-- **Slot settings** (`--overwrite-slots`): each `slot#<name>` item's `sensitive`, `keypad_only`, `barge_in`, `mode`, `confirm` and `options`, the `slot_resolution` item, and the catalog's `option.*` spoken names. A field missing from the table takes the file's value.
+- **Slot settings** (`--overwrite-slots`): each `slot#<name>` item's `sensitive`, `keypad_only`, `barge_in`, `mode`, `confirm` and `options`, the `slot_resolution` item, and the catalog's `option.*` spoken names. A field missing from the table takes the file's value, and a slot's `resolverHint`, `resolverExamples` and `resolverTypeExamples` are always the file's (the resolver validation record hashes them from `data/policy.json`).
 - **Redaction** (`--overwrite-redaction`): the `redaction` setting (dropping a phase 1 `apply_to`, and turning an empty `entity_types` into `enabled: false`).
 - **Catalog prompts** (`--overwrite-prompts`): a text edited in the console, or seeded before the seed hash existed, is kept and listed (key and language, never the text). A text you have not edited gets the seed file's text when it changed.
 
@@ -591,9 +799,19 @@ Dev; the seed assigns the fictional customer Thomas Doe the number you passed as
 
 - **A hosting switch drops calls in progress** (either direction): the Fargate tasks or the Runtime sessions go away with the Bridge update. Switch in a quiet period. After it, `twilio_setup.py --phase post` with the new deploy's outputs file moves the Orchestrator status callback (the `/webhook` relay URL or the `/voice/orchestrator` sink), and back on Fargate in the CloudFront mode the callback and the TwiML use the **new** distribution's domain; in the custom-domain mode, point `relay.<domain>` at the new ALB.
 - **Every deploy repeats the hosting keys.** With `agentcore` deployed, a deploy of any stack without `-c bridgeHosting=agentcore -c bridgeImageDigest=...` synthesizes the Fargate shape, and if it includes Bridge or Compute (directly or as a dependency without `--exclusively`) it switches them back.
-- **Production: the ALB has deletion protection.** At `stage=prod` the ALB is created with deletion protection, and a switch to `agentcore` removes the ALB from the Bridge template, which CloudFormation can't delete while the protection is on. Turning it off (`aws elbv2 modify-load-balancer-attributes --load-balancer-arn <arn> --attributes Key=deletion_protection.enabled,Value=false`) is a manual change to a production resource: do it just before the switch.
+- **Production: the ALB has deletion protection.** At `stage=prod` the ALB is created with deletion protection, and a switch to `agentcore` removes the ALB from the Bridge template, which CloudFormation can't delete while the protection is on. Turning it off is a manual change to a production resource: do it just before the switch, with `<arn>` the ALB's ARN and `<profile>` your AWS CLI profile.
+
+  ```bash
+  aws elbv2 modify-load-balancer-attributes --load-balancer-arn <arn> --attributes Key=deletion_protection.enabled,Value=false --profile <profile>
+  ```
 - **Switching to `agentcore` leaves the ALB log bucket behind.** The bucket is `RETAIN` with a generated name, so each switch away from Fargate leaves it in the account (its objects expire after 90 days), and a switch back creates a new one. Delete old ones by hand once their logs aren't needed.
-- **`agentcoreNetworkMode=public` leaves `OwlBankNetwork` out of the app; it doesn't delete it.** A Network stack that was deployed stays, with its NAT gateway and its cost, and `cdk destroy` can't name a stack that isn't in the app: delete it with `aws cloudformation delete-stack --stack-name OwlBankNetwork` once the Bridge deploy in public mode is done (after a VPC-mode Runtime, its interfaces may still block the subnets, next item). A later switch to `fargate` or to VPC mode brings the stack back into the app; if it was deleted, that deploy creates a new VPC.
+- **`agentcoreNetworkMode=public` leaves `OwlBankNetwork` out of the app; it doesn't delete it.** A Network stack that was deployed stays, with its NAT gateway and its cost, and `cdk destroy` can't name a stack that isn't in the app: delete it once the Bridge deploy in public mode is done (after a VPC-mode Runtime, its interfaces may still block the subnets, next item):
+
+  ```bash
+  aws cloudformation delete-stack --stack-name OwlBankNetwork
+  ```
+
+  A later switch to `fargate` or to VPC mode brings the stack back into the app; if it was deleted, that deploy creates a new VPC.
 - **A VPC-mode Runtime is slow to delete.** Deleting `AWS::BedrockAgentCore::Runtime` can fail with "Request timed out while deleting" (`NotStabilized`) and finish on its own afterwards; a retry can then fail on the Runtime's security group ("has a dependent object") because two AgentCore-managed network interfaces (type `agentic_ai`, owned by the service) are still attached. You can't delete those; AgentCore releases them some time after the Runtime is gone (it can take up to about 1.5 hours). The Bridge update then stays in `UPDATE_COMPLETE_CLEANUP_IN_PROGRESS` on the security group, and because CDK deploys Compute and Api only after Bridge, the front door keeps the deleted Runtime's ARN and calls fail closed. So on a switch from `agentcore` VPC mode (back to Fargate, or to `public`), deploy Compute and Api from the synthesized assembly without waiting (`cdk deploy <stack> --app cdk.out --exclusively`, rollback step 2), and delete the orphaned group later, once `aws ec2 describe-network-interfaces --filters Name=group-id,Values=<security group id>` returns none. The Fargate bridge doesn't depend on these resources, and idle interfaces aren't charged.
 
 **Settings and data**
@@ -608,7 +826,7 @@ Dev; the seed assigns the fictional customer Thomas Doe the number you passed as
 
 - One bridge task (`bridgeDesiredCount=1`) and one NAT gateway.
 - Always-on cost while idle: the NAT gateway, Lambda provisioned concurrency, the ALB, the Fargate task, the WAF web ACLs, CloudFront, the KMS keys and secrets, and the model poller. Tear down when you are done ("Clean up" in the README). Provisioned-concurrency arithmetic is in the production guide, "What provisioned concurrency costs".
-- The Api stack replaces the account's per-Region API Gateway CloudWatch logging role, and `destroy` removes it; see the warning in step 10.
+- The Api stack keeps the account's API Gateway logging role on `destroy` (it is always `Retain`), and manages it only on a deliberate decision; see step 10 and "Context parameters". Delete the role by hand only when no other API in the Region logs through it.
 - Tables, secrets, KMS keys, the bridge ECR repository and the ALB log bucket are retained on stack delete in every stage (see "Clean up" in the README). Outside `stage=prod`, log groups are destroyed with their stack (1-month retention) and there is no deletion protection.
 - The default security group is not restricted (`restrict_default_security_group=False`): CDK's custom resource for it adds a Node.js Lambda whose log group isn't CMK-encrypted. Nothing uses the default SG; restrict it in the account baseline.
 - No Static Proxy IP allowlisting. The ALB (custom-domain mode), CloudFront and API Gateway accept any source on 443, behind WAF.

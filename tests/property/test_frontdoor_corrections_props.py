@@ -308,8 +308,9 @@ op_ = st.one_of(
 @PROPS
 @given(ops=st.lists(op_, max_size=30))
 def test_only_a_slot_collected_after_the_flows_last_api_call_is_fresh(ops):
-    """The bookkeeping: ``fresh(name)`` iff ``name`` was first collected in the current flow with
-    no API call since; a slot collected again keeps its first ``at_api_call`` (fail safe)."""
+    """The bookkeeping the collector reads: a slot's ref is fresh iff ``name`` was first collected in
+    the current flow with no API call since; a slot collected again keeps its first ``at_api_call``
+    (fail safe)."""
     h = build()
     sess = sessions.Session(call_sid=sid(6), expires_at=0)
     sess.flow_seq = 1
@@ -319,7 +320,7 @@ def test_only_a_slot_collected_after_the_flows_last_api_call_is_fresh(ops):
     for kind, name, verified in ops:
         if kind == "collect":
             assert name is not None
-            slotflow.collect(sess, name, "digits", verified=bool(verified))
+            slotflow.record_collected(sess, name, "digits", verified=bool(verified))
             first.setdefault(name, calls)
         elif kind == "api":
             assert h.app.slots.api_call(sess, lambda: "ok") == "ok"
@@ -330,7 +331,9 @@ def test_only_a_slot_collected_after_the_flows_last_api_call_is_fresh(ops):
             first, calls = {}, 0
         assert (sess.flow or {})["api_calls"] == calls
         for n in NAMES:
-            assert slotflow.fresh(sess, n) == (n in first and first[n] == calls), (n, ops)
+            fresh = any(r.name == n and r.fresh(slotflow.api_calls(sess.flow))
+                        for r in h.app.slots.refs(sess))
+            assert fresh == (n in first and first[n] == calls), (n, ops)
 
 
 STEPS = ["api", "correct", "wrong"]

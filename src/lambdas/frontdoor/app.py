@@ -106,7 +106,7 @@ import time
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any, Literal, Protocol
 
@@ -139,9 +139,18 @@ from owlbank.recap_trigger import RecapTrigger
 from owlbank.security_log import auth_failed
 from owlbank.segments import SegmentLog
 from owlbank.sids import CALL_SID_RE
-from owlbank.slot_policy import MODES, Mode, SlotSettings, gather_input, is_mode
-from owlbank.slots import Resolver, early_digits, early_phone, hints
-from owlbank.slots.validators import early_choice
+from owlbank.slot_policy import (
+    MODES,
+    AskKind,
+    Mode,
+    SlotSettings,
+    SlotUse,
+    gather_input,
+    is_mode,
+    prompt_for,
+)
+from owlbank.slots import collector
+from owlbank.slots.collector import Early, GatherSpec, Resolver
 from owlbank.store import Store
 from owlbank.task_attributes import build_task_attributes
 from owlbank.telemetry import frontdoor as telemetry
@@ -192,12 +201,15 @@ _VERSTAT = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 #: Keyed-in phone login: the call state's ``identity_source`` for a call identified
 #: by a keyed-in number; the sensitive store's record name for that number once it matched (one
 #: per call, read back by :meth:`FrontDoor._auth_identity`); the keyed lookups a call may make
-#:  and the question asked after a miss. The slot accepts 10 digits only.
+#:  and the use's prompt for a miss. The slot accepts 10 digits only.
 KEYED_PHONE = "keyed_phone"
 IDENTITY_ANI = "ani"
 KEYED_NUMBER_RECORD = "keyed_phone"
 MAX_KEYED_TRIES = 2
-PHONE_RETRY_KEY = "login.phone_number_retry"
+#: The retry of ``keyed_login.phone``'s ``noMatch`` prompt a number that matched no account hears
+#: (``noMatch2``, the whole question again). ``noMatch1`` is the re-ask of a number that couldn't
+#: be read, which the caller heard before the lookup existed and still hears.
+KEYED_MISS_RETRY = 2
 _PHONE_DIGITS = re.compile(r"^[0-9]{10}$")
 #: Escalation reason for the untrusted-caller gate.
 VERIFICATION_RISK = "verification_risk"
@@ -308,6 +320,12 @@ AI_KEYPAD_ENV = "OWLBANK_AI_KEYPAD"
 #: ends the Gather at once, like a ZIP, and a correction after it is not caught). 1500 lets a
 #: caller correct after a pause of up to 1.5 s.
 PHONE_SETTLE_ENV = "OWLBANK_PHONE_SETTLE_MS"
+#: Debug content in ``slot_trace`` (the resolver's request and reply, unredacted): ``1`` turns it on,
+#: and only when ``OWLBANK_STAGE`` is ``dev``. Infra sets the pair only from ``-c slotDebug=true``.
+SLOT_DEBUG_ENV = "OWLBANK_SLOT_DEBUG"
+STAGE_ENV = "OWLBANK_STAGE"
+#: The one stage where debug content may be logged.
+SLOT_DEBUG_STAGE = "dev"
 KEYPAD_TIMEOUT_ENV = "OWLBANK_KEYPAD_TIMEOUT"
 DEFAULT_KEYPAD_TIMEOUT_S = 3
 DEFAULT_PHONE_SETTLE_MS = 0
@@ -403,6 +421,10 @@ class FrontDoorConfig:
     #: ConversationRelay TwiML exactly. The code default is off (tests and a bare config);
     #: ``OWLBANK_AI_KEYPAD`` defaults to on.
     ai_keypad: bool = False
+    #: Debug content: each ``slot_trace`` line of a resolver call also carries the request, the
+    #: caller's words and the model's reply, unredacted, marked ``debug: true``. Only
+    #: :func:`slot_debug_from_env` turns it on from the environment, and only at stage ``dev``.
+    slot_debug: bool = False
 
     def __post_init__(self) -> None:
         if self.hosting not in HOSTINGS:
@@ -428,6 +450,18 @@ class FrontDoorConfig:
         if isinstance(self.phone_settle_ms, bool) or not isinstance(self.phone_settle_ms, int) \
                 or not 0 <= self.phone_settle_ms <= MAX_PHONE_SETTLE_MS:
             raise ValueError(f"{PHONE_SETTLE_ENV} must be an integer from 0 to {MAX_PHONE_SETTLE_MS}")
+
+    def gather_timeouts(self, spec: GatherSpec) -> tuple[int, int | str]:
+        """``timeout`` and ``speechTimeout`` of a Gather asked with ``spec``. A slot's
+        ``endOfInputS`` gives both, since keypad input with no digit count ends on ``timeout``.
+        Otherwise ``timeout`` waits ``factor_timeout_s`` for the next key and the timeout class
+        picks ``speechTimeout``: ``speech`` (``speech_timeout_s``), ``confirm`` for short yes/no
+        phrases (``confirm_speech_timeout_s``) or ``factor`` (``factor_timeout_s``)."""
+        if spec.end_of_input_s is not None:
+            return spec.end_of_input_s, spec.end_of_input_s
+        speech = {"factor": self.factor_timeout_s, "speech": self.speech_timeout_s,
+                  "confirm": self.confirm_speech_timeout_s}[spec.timeout_class]
+        return self.factor_timeout_s, speech
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> FrontDoorConfig:
@@ -463,6 +497,7 @@ class FrontDoorConfig:
                                                      name="OWLBANK_CONFIRM_SPEECH_TIMEOUT", default=2),
             memory_trait_groups=_trait_groups(env.get(MEMORY_TRAIT_GROUPS_ENV)),
             ai_keypad=_on_off(env, AI_KEYPAD_ENV, default=True),
+            slot_debug=slot_debug_from_env(env),
         )
 
     @property
@@ -515,6 +550,25 @@ def _on_off(env: Mapping[str, str], name: str, *, default: bool) -> bool:
     if raw not in ("on", "off"):
         raise ValueError(f"{name} must be 'on' or 'off'")
     return raw == "on"
+
+
+def slot_debug_from_env(env: Mapping[str, str]) -> bool:
+    """``OWLBANK_SLOT_DEBUG``, read once at INIT. Unset or empty: off, nothing logged. ``1`` at
+    ``OWLBANK_STAGE=dev``: on, with a WARN, since the front door then logs caller words unredacted.
+    Set at any other stage (or with no stage) or to any other value: off, with an ERROR, because
+    the setting reached a front door that must not act on it. Never echoes either value."""
+    raw = (env.get(SLOT_DEBUG_ENV) or "").strip()
+    if not raw:
+        return False
+    stage = (env.get(STAGE_ENV) or "").strip()
+    if stage != SLOT_DEBUG_STAGE or raw != "1":
+        obs.emit(log, logging.ERROR, "slot_debug_refused",
+                 reason="stage" if stage != SLOT_DEBUG_STAGE else "value",
+                 stage=stage if stage in ("dev", "test", "prod") else "other", decision="ignored")
+        return False
+    obs.emit(log, logging.WARNING, "slot_debug_on", stage=stage,
+             detail="slot_trace carries unredacted resolver requests and replies")
+    return True
 
 
 def _keypad_timeout(raw: str | None) -> int:
@@ -874,6 +928,27 @@ class FrontDoor:
             return self.d.policy.slot(name)
         except KeyError:
             raise _Abort("unknown slot") from None
+
+    def _use(self, sess: Session, slot: SlotSettings) -> SlotUse:
+        """The slot use ``slot`` is asked through in the flow in progress (:meth:`_use_for`)."""
+        flow = sess.flow or {}
+        kind = flow.get("kind")
+        tool = flow.get("tool")
+        return self._use_for(kind if isinstance(kind, str) else "", slot.name,
+                             tool if isinstance(tool, str) else None)
+
+    def _use_for(self, flow: str, slot: str, tool: str | None = None) -> SlotUse:
+        """The slot use the policy holds for ``slot`` in ``flow`` (``tool``: the confirmed tool).
+        A table with no such use fails closed: the flow can't ask the slot, an ERROR names the
+        use, and the call ends as an unknown slot does (:class:`_Abort`)."""
+        uses = self.d.policy.uses()
+        found = collector.resolve_use(uses, flow, slot, tool)
+        if found is None:
+            obs.emit(log, logging.ERROR, "slot_use_missing", slot=slot, flow=flow or None,
+                     use=" | ".join(collector.use_candidates(flow, slot, tool)),
+                     decision="fail_closed")
+            raise _Abort("unknown slot use")
+        return uses[found]
 
     def _ani_counts(self, st: CallState) -> bool:
         """Whether the ANI match counts as a factor on this call (the auth service
@@ -1571,15 +1646,16 @@ class FrontDoor:
                 and self._phone_ready())
 
     def _phone_ready(self) -> bool:
-        """Whether the ``phone`` slot, its question and its retry question are loaded."""
+        """Whether the ``phone`` slot, its use and the use's prompts are loaded."""
         try:
-            slot = self.d.policy.slot(PHONE_SLOT)
+            self.d.policy.slot(PHONE_SLOT)
         except KeyError:
             missing = f"slot {PHONE_SLOT}"
         else:
+            use_id = collector.resolve_use(self.d.policy.uses(), "login", PHONE_SLOT)
             keys = self.d.catalog.keys
-            missing = next((k for k in (slot.decl.prompt_key or f"factor.{PHONE_SLOT}",
-                                        PHONE_RETRY_KEY) if k not in keys), "")
+            missing = (f"use {collector.use_id('login', PHONE_SLOT, keyed=True)}" if use_id is None else
+                       next((k for k in self.d.policy.use(use_id).prompts.all_keys() if k not in keys), ""))
         if not missing:
             return True
         if not self._phone_unready_logged:
@@ -1599,7 +1675,7 @@ class FrontDoor:
         looked up with the existing ``ani_lookup`` (retried once on error, as the ANI lookup is).
         Candidates: the number is sealed (``sensitive.remember``), the call is marked
         ``keyed_phone`` (never trusted) and login goes on as for a matched ANI, with the
-        untrusted factor set. No match: asked once more (``login.phone_number_retry``, which says
+        untrusted factor set. No match: asked once more (the use's ``noMatch2``, which says
         nothing about the number), then the ``no_match`` fallback. The number is never logged
         or journaled; ``keyed_lookup`` carries the outcome and count only."""
         sid = st.call_sid
@@ -1629,7 +1705,7 @@ class FrontDoor:
         if count == 0:
             self._keyed_event(sid, "no_match", 0)
             if sess.keyed_tries < MAX_KEYED_TRIES:
-                return self._ask(req, st, sess, PHONE_SLOT, prompt_key=PHONE_RETRY_KEY)
+                return self._ask(req, st, sess, PHONE_SLOT, kind="noMatch", retry=KEYED_MISS_RETRY)
             return self._fallback(req, st, sess, "no_match")
         self._keyed_event(sid, "match" if count == 1 else "multiple", count)
         if not sensitive.remember(self.d.store, self.d.sealer, sid, number,
@@ -1704,28 +1780,25 @@ class FrontDoor:
     # ------------------------------------------------------------------ factor prompts
 
     def _early_eligible(self, slot: SlotSettings) -> bool:
-        """A Gather that may finish early, with early finish on and a Twilio updater wired:
-        spoken digits of one fixed length, or a choice slot's question. Yes/no and every
-        other slot: never. A keypad-only slot never."""
-        decl = slot.decl
-        length = decl.constraints.get("length")
-        fixed_digits = (decl.slot_type == "digits" and isinstance(length, int)
-                        and not isinstance(length, bool))
-        choice = decl.slot_type == "choice" and bool(slot.options)
-        return (self.cfg.early_digits and self.d.calls is not None and (fixed_digits or choice)
-                and not gather_input(slot, self.cfg.accept_spoken_factors).keypad_only)
+        """A Gather that may finish early, with early finish on and a Twilio updater wired, for a
+        slot whose type can tell from a partial result that the answer is whole
+        (:func:`~owlbank.slots.collector.finishes_early`: spoken digits of one fixed length, a
+        choice's question). A keypad-only slot never."""
+        keypad_only = gather_input(slot, self.cfg.accept_spoken_factors).keypad_only
+        return (self.cfg.early_digits and self.d.calls is not None
+                and collector.finishes_early(slot, keypad_only=keypad_only))
 
     @staticmethod
     def _early_flow(flow: Mapping[str, Any], slot: SlotSettings) -> bool:
         """Whether a partial for ``slot``'s Gather may be taken in this flow state.
         Digits, as before: not in the confirm flow, not while a follow-up is pending. A choice: the
         slot the flow is asking (in the confirm flow only ``card``), with no follow-up pending or
-        one that lists options (a disambiguation, not available with several cards; the clarify
+        one that lists options (a disambiguation, not available with several cards; the no-match re-ask
         that lists them has none). Never while a code is being sent."""
         if flow.get("otp_wait") or flow.get("factor") != slot.name:
             return False
         pending = flow.get("pending")
-        if slot.decl.slot_type != "choice":
+        if not collector.lists_options(slot):
             return flow.get("kind") != "confirm" and not pending
         if flow.get("kind") == "confirm" and slot.name != CARD_SLOT:
             return False
@@ -1739,7 +1812,7 @@ class FrontDoor:
         else none (and any old one removed). A choice question gets one only when its partials
         could be taken (:meth:`_early_flow`). The caller saves the session."""
         if not self._early_eligible(slot) or (
-                slot.decl.slot_type == "choice" and not self._early_flow(flow, slot)):
+                collector.lists_options(slot) and not self._early_flow(flow, slot)):
             flow.pop("gather", None)
             return None
         gid = "".join(_stdlib_secrets.choice(_GATHER_ID_ALPHABET) for _ in range(16))
@@ -1757,16 +1830,23 @@ class FrontDoor:
         barge-in settings, but no digit count and the confirmation's speech timeout."""
         shape = gather_input(slot, self.cfg.accept_spoken_factors)
         nested, before = (prompts, []) if shape.barge_in else ([], prompts)
-        return [*before, self._gather_verb(req, lang, slot, nested, gather_id, shape.keypad_only,
-                                           follow_up=follow_up)]
+        spec = self._gather_spec(slot, lang, follow_up=follow_up)
+        return [*before, self._gather_verb(req, lang, spec, nested, gather_id, shape.keypad_only)]
 
-    def _gather_verb(self, req: http.TwilioRequest, lang: str, slot: SlotSettings,
-                     prompts: list[Any], gather_id: str | None, keypad_only: bool, *,
-                     follow_up: bool = False) -> twiml.Gather:
+    def _gather_spec(self, slot: SlotSettings, lang: str, *, follow_up: bool = False) -> GatherSpec:
+        """The slot type's Gather settings, with the speech hints in ``lang``: a declaration's
+        option labels and a policy choice slot's spoken names and aliases."""
+        labels = {o["label_key"]: self.d.catalog.text(o["label_key"], lang)
+                  for o in slot.decl.options() if o["label_key"]}
+        return collector.gather_spec(slot, labels=labels, today=date.fromtimestamp(self._now()),
+                                     options=self.slots.option_views(slot, lang),
+                                     follow_up=follow_up)
+
+    def _gather_verb(self, req: http.TwilioRequest, lang: str, spec: GatherSpec,
+                     prompts: list[Any], gather_id: str | None, keypad_only: bool) -> twiml.Gather:
         g = self.d.catalog.settings(lang).get("gather", {})
-        decl = slot.decl
-        length = decl.constraints.get("length")
-        num_digits = length if isinstance(length, int) and not follow_up else None
+        num_digits = spec.num_digits
+        timeout, speech_timeout = self.cfg.gather_timeouts(spec)
         if keypad_only:
             # A keypad-only slot (its own ``keypad_only``, or a verification factor
             # while spoken factors are off) listens for the keypad only, so speech or line noise
@@ -1774,14 +1854,8 @@ class FrontDoor:
             # hints or Gather id (no early finish): Twilio would ignore them.
             return twiml.Gather(
                 action=req.url("factor"), prompts=prompts, input="dtmf", num_digits=num_digits,
-                timeout=self.cfg.factor_timeout_s, finish_on_key="#", action_on_empty_result=True,
+                timeout=timeout, finish_on_key="#", action_on_empty_result=True,
             )
-        labels = {o["label_key"]: self.d.catalog.text(o["label_key"], lang)
-                  for o in decl.options() if o["label_key"]}
-        # Yes/no answers come as phrases ("Yeah, that's correct"), so they wait longer
-        # for the end of speech than digit factors do.
-        speech_timeout = (self.cfg.confirm_speech_timeout_s if decl.slot_type == "yes_no" or follow_up
-                          else self.cfg.speech_timeout_s)
         # An eligible Gather reports partial results, and its id travels in both URLs so
         # the final webhook and the partials name the same Gather.
         early = {"partialResultCallback": req.url("partial", g=gather_id),
@@ -1790,32 +1864,28 @@ class FrontDoor:
             action=req.url("factor", g=gather_id) if gather_id else req.url("factor"),
             prompts=prompts, input="dtmf speech",
             num_digits=num_digits, speech_timeout=speech_timeout,
-            timeout=self.cfg.factor_timeout_s, language=g.get("language", lang),
+            timeout=timeout, language=g.get("language", lang),
             # Twilio requires an integer speechTimeout with a speechModel, so "auto" runs on
             # Twilio's default model rather than send a combination the docs rule out.
             speech_model=None if speech_timeout == "auto" else g.get("speechModel"),
-            hints=[] if follow_up else self._hints(slot, labels, lang),
-            finish_on_key="#", action_on_empty_result=True, extra_attrs=early,
+            hints=self._hints(spec), finish_on_key="#", action_on_empty_result=True,
+            extra_attrs=early,
         )
 
-    def _hints(self, slot: SlotSettings, labels: Mapping[str, str], lang: str) -> list[str]:
-        """Speech hints: a ``constraints.options`` slot's labels, and a policy choice slot's
-        spoken names and aliases in ``lang`` (each once, in policy order)."""
-        out = hints(slot.decl, labels)
-        if slot.decl.slot_type == "choice":
-            for view in self.slots.option_views(slot, lang):
-                out.extend([view.name, *view.aliases])
-        return list(dict.fromkeys(h for h in out if h))
+    @staticmethod
+    def _hints(spec: GatherSpec) -> list[str]:
+        """The Gather's speech hints: the type's, each once, in order, empty ones left out."""
+        return list(dict.fromkeys(h for h in spec.hints if h))
 
     def _ask(self, req: http.TwilioRequest, st: CallState, sess: Session, factor: str, *,
              pre: list[tuple[Any, Spoken]] | None = None, ack_first: bool = False,
-             otp_sent: bool = False, prompt_key: str | None = None) -> str:
+             otp_sent: bool = False, kind: AskKind = "initial", retry: int = 0) -> str:
         """Ask one factor (sending the OTP first for ``verify_sms`` factors).
 
         ``ack_first``: ``pre`` is the acknowledgement, which may be spoken on its own while
         the code is sent. ``otp_sent``: the code already went out (the ``otp_wait``
-        redirect saw ``sent``): ask without sending. ``prompt_key``: another question than the
-        slot's own (the keyed-phone retry)."""
+        redirect saw ``sent``): ask without sending. ``kind`` and ``retry``: which of the use's
+        prompts to ask (the keyed-phone retry asks its ``noMatch2``)."""
         flow = sess.flow or {}
         lang = st.language
         definition = self.d.policy.factor(factor) or {}
@@ -1838,7 +1908,7 @@ class FrontDoor:
             if sent != "sent":
                 return self._give_up(req, st, sess, "error", pre=pre)
         slot = self._slot(factor)
-        prompt = self._say(self.slots._prompt_key_for(slot, lang, prompt_key), lang)
+        prompt = self._say(self.slots._prompt_key_for(sess, slot, lang, kind=kind, retry=retry), lang)
         items = (pre or []) + [prompt]
         flow.update(factor=factor, repeats=0, reminders=0, pending=None)
         slotflow.set_tries(flow, factor, 0)
@@ -2012,7 +2082,6 @@ class FrontDoor:
                 or not self._early_eligible(slot) or not self._early_flow(flow, slot):
             obs.emit(log, logging.INFO, "factor_partial", call_sid=sid, outcome="stale", **shape)
             return
-        decl = slot.decl
         lang = st.language
         # Every live partial of a phone Gather is newer than any partial before it, whatever
         # it holds, so it is recorded before the parse, in Twilio's order (SequenceNumber),
@@ -2027,19 +2096,14 @@ class FrontDoor:
                 obs.emit(log, logging.INFO, "factor_partial", call_sid=sid,
                          outcome="superseded" if seq is not None else "unsequenced", **shape)
                 return
-        label = self.d.catalog.text(decl.label_key, lang) if decl.label_key else None
-        # The 2b label guard applies to an early finish too.
-        others = tuple(c.label for c in self.slots.collected(sess, lang) if c.name != name)
-        if decl.slot_type == "choice":
-            outcome, value = early_choice(
-                decl, text, lang, options=self.slots.caller_views(sess, slot, lang),
-                listed=self.slots.listed_now(flow, slot),
-                labels={decl.label_key: label} if decl.label_key and label is not None else {},
-                other_labels=others, known=self.slots.option_views(slot, lang))
-        elif slot.name == PHONE_SLOT:
-            outcome, value = early_phone(decl, text, lang, label=label, other_labels=others)
-        else:
-            outcome, value = early_digits(decl, text, lang, label=label, other_labels=others)
+        claim = collector.collect_partial(text, self.slots.partial_snapshot(sess, slot.name),
+                                          self.slots.view(sess, lang, question=""), lang=lang)
+        value: str | None = None
+        outcome: str = "incomplete"
+        if isinstance(claim, Early):
+            outcome, value = "complete", claim.value
+        elif claim is not None:
+            outcome = claim
         if outcome == "complete" and value is not None and settle_id is not None:
             # Wait for a newer partial (a correction); claim only if none came.
             obs.emit(log, logging.INFO, "factor_partial", call_sid=sid, outcome="settling",
@@ -2068,8 +2132,8 @@ class FrontDoor:
             obs.log_caught(log, "twilio_connection_warm_failed", exc, call_sid=sid, decision="ignored")
 
     def _settles(self, slot: SlotSettings) -> bool:
-        """The phone slot's partials wait ``phone_settle_ms`` before a claim (none at 0)."""
-        return slot.name == PHONE_SLOT and self.cfg.phone_settle_ms > 0
+        """A phone number's partials wait ``phone_settle_ms`` before a claim (none at 0)."""
+        return collector.settles(slot) and self.cfg.phone_settle_ms > 0
 
     def _mark_partial(self, sid: str, gid: str, st: CallState, seq: int | None) -> tuple[str, bool]:
         """Record this partial (a random id, never the text); whether it is now the
@@ -2222,9 +2286,9 @@ class FrontDoor:
         flow = (sess.flow if sess else None) or {}
         name = flow.get("factor") if isinstance(flow.get("factor"), str) else None
         try:
-            slot_type = self.d.policy.slot(name).decl.slot_type if name else None
+            slot: SlotSettings | None = self.d.policy.slot(name) if name else None
         except KeyError:
-            slot_type = None
+            slot = None
         sealed = claim.get("sealed_value")
         expires = claim.get("digits_expires_at")
         if isinstance(sealed, str) and isinstance(expires, int) and self._now() <= expires:
@@ -2234,10 +2298,14 @@ class FrontDoor:
                 obs.log_caught(log, "early answer could not be unsealed", exc,
                                operation="unseal_early_value", decision="treat_as_no_answer")
             else:
-                params[slotflow.EARLY_VALUE if slot_type == "choice" else "SpeechResult"] = value
+                # An option's value is answered as it was claimed; digits are read again as speech.
+                option = slot is not None and collector.lists_options(slot)
+                params[slotflow.EARLY_VALUE if option else "SpeechResult"] = value
         started, early_ms = claim.get("started_ms"), claim.get("early_ms")
-        timeout = self.cfg.speech_timeout_s
-        obs.emit(log, logging.INFO, "factor_early", call_sid=sid, slot=name, slot_type=slot_type,
+        timeout = (self.cfg.gather_timeouts(collector.gather_spec(slot, today=date.fromtimestamp(self._now())))[1]
+                   if slot is not None else self.cfg.speech_timeout_s)
+        obs.emit(log, logging.INFO, "factor_early", call_sid=sid, slot=name,
+                 slot_type=slot.decl.slot_type if slot is not None else None,
                  ms_since_gather=now_ms - started if isinstance(started, int) else None,
                  ms_since_partial=now_ms - early_ms if isinstance(early_ms, int) else None,
                  speech_timeout_ms=timeout * 1000 if isinstance(timeout, int) else None,
@@ -2298,7 +2366,7 @@ class FrontDoor:
         lang = st.language
         return self._reprompt(req, st, sess, slot,
                               [self._say("common.use_keypad", lang),
-                               self._say(self.slots._prompt_key_for(slot, lang), lang)])
+                               self._say(self.slots._prompt_key_for(sess, slot, lang), lang)])
 
     def _retry(self, req: http.TwilioRequest, st: CallState, sess: Session, slot: SlotSettings,
                key: str) -> str:
@@ -2306,17 +2374,10 @@ class FrontDoor:
         flow = sess.flow or {}
         tries = slotflow.tries_of(flow, slot.name) + 1
         slotflow.set_tries(flow, slot.name, tries)
-        decl = slot.decl
-        if tries > decl.max_retries:
+        if tries > slot.decl.max_retries:
             return self._give_up(req, st, sess, "unclear")
         lang = st.language
-        if key == "clarify.digits":
-            c = decl.constraints
-            length = c.get("length") or c.get("maxLength") or ""
-            label = self.d.catalog.text(decl.label_key, lang) if decl.label_key else ""
-            items = [self._say(key, lang, length=length, label=label)]
-        else:
-            items = [self._say(key, lang), self._say(self.slots._prompt_key_for(slot, lang), lang)]
+        items = [self._say(key, lang), self._say(self.slots._prompt_key_for(sess, slot, lang), lang)]
         return self._reprompt(req, st, sess, slot, items)
 
     def _off_script(self, req: http.TwilioRequest, st: CallState, sess: Session, kind: str,
@@ -2386,7 +2447,7 @@ class FrontDoor:
             # No level is reached yet (untrusted ANI: the next level's factors are needed
             # together). Hold what was collected, sealed, and ask the next factor.
             for k in factors:
-                slotflow.collect(sess, k, self._slot(k).decl.slot_type, verified=False)
+                slotflow.record_collected(sess, k, self._slot(k).decl.slot_type, verified=False)
             flow["held"] = {k: self.d.sealer.seal(v, call_sid=sid) for k, v in factors.items()}
             self._verification(sid, {"outcome": "factor_held",
                                   "factors": sorted(factors), "level": st.level})
@@ -2394,7 +2455,7 @@ class FrontDoor:
                              ack_first=True)
         target = reach or int(flow.get("target_level", 1))
         for k in factors:  # sent to the auth service: no longer correctable
-            slotflow.collect(sess, k, self._slot(k).decl.slot_type, verified=True)
+            slotflow.record_collected(sess, k, self._slot(k).decl.slot_type, verified=True)
         ani, verstat, source = self._auth_identity(st)   # Keyed, untrusted
         res = self.slots.api_call(sess, lambda: self.d.backend.verify(
             call_sid=sid, ani=ani, factors=factors, target_level=target,
@@ -2870,7 +2931,8 @@ class FrontDoor:
                 if len(cards) != 1:
                     return self.slots.ask_card(req, st, sess, pre=list(pre or []))
                 st = self._set_card(st, name, cards[0])     # The one card, no question
-            slotflow.collect(sess, CARD_SLOT, "choice", verified=False)   # correctable
+            slotflow.record_collected(sess, CARD_SLOT, self._slot(CARD_SLOT).decl.slot_type,
+                                      verified=False)   # correctable
         return self._confirm_readback(req, st, sess, name, pre=list(pre or []))
 
     def _confirm_readback(self, req: http.TwilioRequest, st: CallState, sess: Session, name: str,
@@ -2898,7 +2960,8 @@ class FrontDoor:
     def _readback(self, st: CallState, name: str) -> tuple[Any, Spoken]:
         pt = st.pending_tool
         args = dict(pt.args) if pt is not None else {}
-        return self._say(f"confirm.{name}", st.language,
+        key = prompt_for(self._use_for("confirm", "yes_no", name), "initial")
+        return self._say(key, st.language,
                          **self._confirm_values(name, args, st.language))
 
     def _confirm_answer(self, req: http.TwilioRequest, st: CallState, sess: Session) -> str:
@@ -2909,8 +2972,7 @@ class FrontDoor:
             sess.flow = None
             self._save(sess)
             raise _Abort("confirmation without its pending tool")
-        if flow.get("factor") == CARD_SLOT:
-            return self.slots.card(req, st, sess, name)
+        # The read-back's answer and the card question's both go to the collector.
         return self.slots.confirm(req, st, sess, name)
 
     def _confirm_interrupted(self, req: http.TwilioRequest, st: CallState, sess: Session, name: str,

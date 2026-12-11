@@ -14,9 +14,9 @@ fleet views and clock steps (a fake clock: every time is passed in).
   mark lapses no sooner than ``dwell_s`` after it and only once no better-ranked entry is degraded
   (idle reset aside).
 * 4a.5: a local unavailable mark never clears on a timer or the idle reset; only after this process has
-  seen a fleet view show the entry unavailable and a later one show it not, by ``mark_available``, or by
-  the backstop: a fresh view still not showing it unavailable more than ``unavailable_recheck_s`` after
-  the mark. ``unconfirmed`` names exactly the marks no view has shown unavailable yet and no older than
+  seen a fleet view show the entry unavailable and a later one show it not, or by the backstop: a fresh
+  view still not showing it unavailable more than ``unavailable_recheck_s`` after the mark.
+  ``unconfirmed`` names exactly the marks no view has shown unavailable yet and no older than
   ``unavailable_recheck_s`` (the reporter re-reports them, 4a.1).
 * End to end: request errors interleaved anywhere change no state, no window, no choice.
 * ``idle_reset_s`` after the last sample every entry not marked unavailable reads healthy.
@@ -75,7 +75,7 @@ def fleet_views(draw: st.DrawFn, n: int) -> FleetView | None:
 
 @dataclass(frozen=True)
 class Op:
-    kind: str  # "call", "choose", "available", "turn"
+    kind: str  # "call", "choose", "turn"
     dt: float
     entry: int = 0
     outcome: Classification = Outcome.OK
@@ -88,7 +88,7 @@ class Op:
 def ops(draw: st.DrawFn, n: int, max_size: int = 60) -> list[Op]:
     out = []
     for _ in range(draw(st.integers(0, max_size))):
-        kind = draw(st.sampled_from(["call", "call", "call", "choose", "available", "turn"]))
+        kind = draw(st.sampled_from(["call", "call", "call", "choose", "turn"]))
         out.append(Op(kind=kind, dt=draw(steps), entry=draw(st.integers(0, n - 1)),
                       outcome=draw(st.sampled_from(CALL_OUTCOMES)), ttft=draw(ttfts),
                       fleet=draw(fleet_views(n)),
@@ -153,8 +153,6 @@ def run(fs: FailoverState, scenario: list[Op], start: float = 0.0, *, check: boo
         now += op.dt
         if op.kind == "call":
             fs.record(op.entry, op.outcome, op.ttft, now=now)
-        elif op.kind == "available":
-            fs.mark_available(op.entry, now=now)
         elif op.kind == "choose":
             if check:
                 check_choice(fs, now, op.fleet)
@@ -279,11 +277,6 @@ def test_dwell_and_one_rank_at_a_time(scenario: tuple[Settings, list[Op]]) -> No
             change = fs.record(op.entry, op.outcome, op.ttft, now=now)
             last_sample[0] = now
             check([change] if change else [], before)
-        elif op.kind == "available":
-            change = fs.mark_available(op.entry, now=now)
-            check([change] if change else [], before)
-            if change:
-                fleet_saw[op.entry] = False
         else:
             fs.choose(now=now, fleet=op.fleet)
 
@@ -319,7 +312,7 @@ def test_idle_reset_makes_every_unmarked_entry_healthy(scenario: tuple[Settings,
 def test_the_state_does_not_depend_on_how_often_it_is_read(scenario: tuple[Settings, list[Op]],
                                                            looks: list[float]) -> None:
     s, sequence = scenario
-    calls = [op for op in sequence if op.kind in ("call", "available")]
+    calls = [op for op in sequence if op.kind == "call"]
     often, once = FailoverState(s, clock=lambda: 0.0), FailoverState(s, clock=lambda: 0.0)
     now = 0.0
     for op in calls:
@@ -379,9 +372,6 @@ def test_unconfirmed_is_exactly_the_marks_no_view_has_shown(scenario: tuple[Sett
             change = fs.record(op.entry, op.outcome, op.ttft, now=now)
             if change is not None and change.new is U:
                 saw[op.entry] = False
-            continue
-        if op.kind == "available":
-            fs.mark_available(op.entry, now=now)
             continue
         changes = fs.advance(now=now, fleet=op.fleet)
         assert [c for c in changes if c.old is U] == cleared  # every clear reaches the listener

@@ -1,44 +1,54 @@
 """Property tests for grounding.
 
 * For any utterance (digits, en/es number words, fillers, "oh",
-  "double") and any proposed value (any JSON), ``ground_digits`` returns a value only if it has
+  "double") and any proposed value (any JSON), the digits type's ``ground`` returns a value only if it has
   exactly ``constraints.length`` digits and is an ordered subsequence of
-  ``digit_stream(normalize(utterance))``, and returns one whenever both hold.
-  Checked twice: against ``digit_stream`` on arbitrary text, and against an independent oracle
-  (the digits the generator rendered) on generated speech. The generated speech includes runs
-  joined by the language's joiner ("tres y cuatro", "three and four") and Spanish tens with "y"
-  ("treinta y uno" is 31): a run that doesn't read is split at its joiners.
+  ``digit_stream(normalize(utterance))`` (soundness), and the whole stream, said as one value,
+  always grounds (completeness for the full string). Which shorter values ground (built from the
+  call language's number runs) is checked in ``test_digit_runs_props.py``. Checked against
+  ``digit_stream`` on arbitrary text and against an independent oracle (the digits the generator
+  rendered) on generated speech. The generated speech includes runs joined by the language's
+  joiner ("tres y cuatro", "three and four") and Spanish tens with "y" ("treinta y uno" is 31): a
+  run that doesn't read is split at its joiners.
 * ``ground_choice`` says ``caller`` only for a caller option and
   ``known_other`` only for a known option that isn't one; ``ground_candidates`` returns at least 2
   distinct caller options or ``None``.
-* **Located runs:** every run in ``grounded_runs`` holds a digit of the value (read as a whole,
-  or split at its joiners: ``run_digits``), and together they hold the value as an ordered
-  subsequence; a value the runs hold is always located. The generated speech joins pieces with
-  "y"/"and" too.
+* **Located runs:** ``grounded_runs`` reports runs exactly when the call-language runs hold the
+  value (by the independent checker :func:`tests.grounding_oracle.held_by_runs`); the reported
+  runs (runs of both languages) contain call-language runs that hold the value by themselves
+  (read as a whole, or split at their joiners: ``run_digits``), and masking them as the
+  placeholder does for a sensitive slot leaves no run that reads with the value inside it, and
+  no run left carries a digit of the value. The
+  generated speech joins pieces with "y"/"and" too, and is sometimes NFD.
 """
 
 from __future__ import annotations
 
 import itertools
 import unicodedata
+from collections import Counter
+from datetime import date
 
 from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
+from owlbank.sensitive import placeholder_text
 from owlbank.slot_policy import SlotSettings
 from owlbank.slots import number_runs
 from owlbank.slots.grounding import (
+    RUN_LANGS,
     digit_stream,
-    ground_candidates,
-    ground_choice,
-    ground_digits,
     grounded_runs,
     is_ordered_subsequence,
     named_in,
     run_digits,
 )
 from owlbank.slots.normalize import FILLERS, normalize
-from owlbank.slots.types import OptionView, SlotDecl
+from owlbank.slots.types import Decl, OptionView
+from owlbank.slots.types.base import TypeCtx
+from owlbank.slots.types.choice import ground_candidates, ground_choice
+from owlbank.slots.types.registry import REGISTRY
+from tests.grounding_oracle import held_by_runs
 
 LANGS = ("en-US", "es-US")
 
@@ -70,9 +80,17 @@ def _json_values() -> st.SearchStrategy[object]:
         max_leaves=6)
 
 
-def _slot(length: int) -> SlotSettings:
-    return SlotSettings(name="f", decl=SlotDecl("digits", {"length": length}), is_factor=True,
-                        sensitive=False)
+def _slot(length: int, sensitive: bool = False) -> SlotSettings:
+    return SlotSettings(name="f", decl=Decl("digits", {"length": length}), is_factor=True,
+                        sensitive=sensitive)
+
+
+def _ground(slot: SlotSettings, value: object, speech: str, lang: str) -> str | None:
+    """A resolver value as the slot's type grounds it; anything but a string is refused."""
+    if not isinstance(value, str):
+        return None
+    return REGISTRY[slot.decl.slot_type].ground(value, speech, slot.decl,
+                                                 TypeCtx(lang=lang, today=date(2026, 10, 12)))
 
 
 def _oracle_subsequence(value: str, stream: str) -> bool:
@@ -177,8 +195,11 @@ def test_generated_speech_against_an_independent_oracle(data: st.DataObject, lan
     speech, digits = data.draw(spoken(lang))
     assert digit_stream(normalize(speech, lang), lang) == digits
     value = data.draw(proposals(digits, length))
-    got = ground_digits(_slot(length), value, speech, lang)
-    assert got == _expected_digits(value, length, digits)
+    got = _ground(_slot(length), value, speech, lang)
+    if got is not None:
+        assert got == _expected_digits(value, length, digits)
+    if len(digits) == length and value == digits:
+        assert got == digits   # the whole stream, said as the value, always grounds
 
 
 @settings(max_examples=300)
@@ -187,17 +208,11 @@ def test_generated_speech_against_an_independent_oracle(data: st.DataObject, lan
 def test_any_text_against_digit_stream(speech: str, value: object, lang: str,
                                             length: int) -> None:
     stream = digit_stream(normalize(speech, lang), lang)
-    got = ground_digits(_slot(length), value, speech, lang)
+    got = _ground(_slot(length), value, speech, lang)
     if got is not None:
         assert len(got) == length and got.isascii() and got.isdigit()
         assert is_ordered_subsequence(got, stream)
         assert isinstance(value, str) and value.strip() == got
-    expected = None
-    if isinstance(value, str):
-        s = value.strip()
-        if len(s) == length and s.isascii() and s.isdigit() and is_ordered_subsequence(s, stream):
-            expected = s
-    assert got == expected
 
 
 @given(speech=st.text(max_size=40), lang=st.sampled_from(LANGS))
@@ -296,8 +311,8 @@ def test_named_in_is_a_contiguous_token_match(speech: list[str], alias: list[str
 
 
 @st.composite
-def located_speech(draw: st.DrawFn) -> tuple[str, str]:
-    """``(speech, value)``: a value said in pieces among other numbers and words, en or es."""
+def located_speech(draw: st.DrawFn) -> tuple[str, str, str]:
+    """``(speech, lang, value)``: a value said in pieces among other numbers and words, en or es."""
     lang = draw(st.sampled_from(LANGS))
     fam = _fam(lang)
     value = draw(st.text("0123456789", min_size=1, max_size=6))
@@ -320,53 +335,67 @@ def located_speech(draw: st.DrawFn) -> tuple[str, str]:
         speech += (draw(st.sampled_from(_SEPS + joiners)) if speech else "") + p
     if draw(st.booleans()):
         speech = unicodedata.normalize("NFD", speech)
-    return speech, value
+    return speech, lang, value
 
 
-def _check_located(value: str, speech: str, got: tuple[int, ...] | None) -> None:
-    runs = number_runs(unicodedata.normalize("NFC", speech), ("en", "es"))
+def _check_located(value: str, speech: str, lang: str, got: tuple[int, ...] | None) -> None:
     text = unicodedata.normalize("NFC", speech)
+    fam = (lang[:2],)
+    own = number_runs(text, fam)
+    digits = [run_digits(text, r, fam) for r in own]
+    both = number_runs(text, RUN_LANGS)
+    is_digits = bool(value) and value.isascii() and value.isdigit()
+    held = is_digits and bool(held_by_runs(value, digits))
+    assert (got is not None) is held
     if got is None:
-        held = "".join(run_digits(text, r) or "" for r in runs)
-        assert not (value.isascii() and value.isdigit() and value
-                    and is_ordered_subsequence(value, held))
         return
     assert list(got) == sorted(set(got))
-    assert all(0 <= i < len(runs) for i in got)
-    for i in got:
-        digits = run_digits(text, runs[i])
-        assert digits is not None and any(c in value for c in digits)
-        # A run that reads as a whole is never split.
-        if runs[i].digits is not None:
-            assert digits == runs[i].digits
-    assert is_ordered_subsequence(value, "".join(run_digits(text, runs[i]) or "" for i in got))
+    assert all(0 <= i < len(both) for i in got)
+    # The value is held by call-language runs that all lie inside the located runs. Runs between
+    # them stay as they read, because a skipped single-digit run is part of the rule.
+    inside = {i for i, r in enumerate(own)
+              if any(both[j].start <= r.start and r.end <= both[j].end for j in got)}
+    assert any(set(way) <= inside for way in held_by_runs(value, digits))
+    # Masking the located runs leaves no call-language run that holds the value by itself.
+    masked = placeholder_text(speech, _slot(len(value), sensitive=True), value, value_runs=got)
+    m = unicodedata.normalize("NFC", masked)
+    assert not any(value in (run_digits(m, r, fam) or "") for r in number_runs(m, fam)), masked
+    # And every run of both languages left is one that wasn't located: none of theirs survive.
+    left = Counter(run_digits(m, r) for r in number_runs(m, RUN_LANGS))
+    others = Counter(run_digits(text, r) for i, r in enumerate(both) if i not in got)
+    assert not left - others, masked
+    assert not any(set(d or "") & set(value) for d in left), masked
 
 
 @settings(max_examples=300)
 @given(case=located_speech())
-def test_located_runs_hold_the_value(case: tuple[str, str]) -> None:
-    speech, value = case
-    got = grounded_runs(value, speech)
-    assert got is not None   # the value was said, digit by digit, in order
-    _check_located(value, speech, got)
+def test_located_runs_hold_the_value(case: tuple[str, str, str]) -> None:
+    speech, lang, value = case
+    got = grounded_runs(value, speech, lang=lang)
+    _check_located(value, speech, lang, got)
+    if _ground(_slot(len(value)), value, speech, lang) is not None:
+        assert got is not None
 
 
-@given(speech=st.text(max_size=40), value=st.text("0123456789", max_size=5) | st.text(max_size=5))
-def test_located_runs_any_text(speech: str, value: str) -> None:
-    _check_located(value, speech, grounded_runs(value, speech))
+@given(speech=st.text(max_size=40), value=st.text("0123456789", max_size=5) | st.text(max_size=5),
+       lang=st.sampled_from(LANGS))
+def test_located_runs_any_text(speech: str, value: str, lang: str) -> None:
+    _check_located(value, speech, lang, grounded_runs(value, speech, lang=lang))
 
 
-
+@settings(max_examples=200)
 @given(speech=st.text(max_size=40) | located_speech().map(lambda c: c[0]))
 def test_run_digits_only_reads_the_runs_own_words(speech: str) -> None:
     """``run_digits`` keeps a whole reading, and otherwise is the pieces' readings in order:
-    its digits come from the run's own text only (18.10: the split adds only digits said)."""
+    its digits come from the run's own text only (the split adds only digits said). In both
+    languages together and in each alone (a call's language)."""
     text = unicodedata.normalize("NFC", speech)
-    for run in number_runs(text, ("en", "es")):
-        got = run_digits(text, run)
-        if run.digits is not None:
-            assert got == run.digits
-        if got is not None:
-            assert got.isascii() and got.isdigit()
-            assert run_digits(text[run.start:run.end], number_runs(
-                text[run.start:run.end], ("en", "es"))[0]) == got
+    for langs in (RUN_LANGS, ("en",), ("es",)):
+        for run in number_runs(text, langs):
+            got = run_digits(text, run, langs)
+            if run.digits is not None:
+                assert got == run.digits
+            if got is not None:
+                assert got.isascii() and got.isdigit()
+                seg = text[run.start:run.end]
+                assert run_digits(seg, number_runs(seg, langs)[0], langs) == got

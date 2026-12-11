@@ -66,8 +66,11 @@ class Synth:
 def _synth(tmp_path_factory, name: str, context: dict) -> Synth:
     """Synthesize ``context``. These fixtures test the call path, so the optional admin console
     (``OwlBankAdmin``, on by default in dev) is left out unless ``context`` names
-    ``adminConsole``; tests/test_admin_stack.py synthesizes it on its own."""
-    context = {"adminConsole": "false", **context}
+    ``adminConsole``; tests/test_admin_stack.py synthesizes it on its own. They also manage the
+    API Gateway logging role (``manageApiGatewayAccountRole=true``), as a deployment that owns it
+    does: the placeholder account alone would resolve to not managing it, and the snapshots and
+    cdk-nag runs must cover the role. tests/test_apigw_account.py covers the other decisions."""
+    context = {"adminConsole": "false", "manageApiGatewayAccountRole": "true", **context}
     outdir = tmp_path_factory.mktemp(name)
     first_ack = len(ACKS)
     app, stacks = build_app(context, outdir=str(outdir))

@@ -29,11 +29,14 @@ SLOT_KEYS: dict[str, frozenset[str]] = {
     # Follow-up questions.
     "slot.confirm_option": frozenset({"option"}),
     "slot.confirm_digits": frozenset({"digits"}),
+    "slot.readback_value": frozenset({"value"}),
     "slot.disambiguate": frozenset({"options"}),
     "slot.not_available_one": frozenset({"named", "option"}),
     "slot.not_available_many": frozenset({"named", "options"}),
+    "slot.followup.no_match": frozenset(),    # a yes/no follow-up's re-ask
     # Correction confirmations.
     "slot.corrected": frozenset({"value"}),
+    "slot.corrected_value": frozenset({"value"}),
     "slot.corrected_sensitive": frozenset({"label"}),
     # Keypad menus for a keypad-only slot's follow-ups: a yes/no menu, and a choice menu
     # built from one item per option.

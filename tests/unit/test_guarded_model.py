@@ -2,7 +2,10 @@
 
 (abandoned calls, the cancel signal). Every timed test
 runs on asyncio and on uvloop (the production loop), and the deadline is checked against the wrapper's
-own clock, never against a timer having fired (uvloop timers can fire early).
+own clock, never against a timer having fired (uvloop timers can fire early). Unless a test says
+otherwise the wrapper reads a :class:`~tests.strands_fakes.StallClock` that only the fake's
+``sleep`` steps move, so a call meant to answer in time does so however busy the machine is; tests
+of real elapsed time and of the test delay pass ``clock=time.monotonic``.
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ from tac_bridge.guarded_model import (
     is_output,
     strip_reasoning,
 )
+from tests.strands_fakes import StallClock
 
 # ---------------------------------------------------------------------------------------------- rig
 
@@ -53,13 +57,16 @@ def client_error(code: str, message: str = "caller said 4111") -> ClientError:
 
 
 class FakeModel:
-    """A scripted stand-in for ``BedrockModel``: ``("sleep", s)``, ``("event", e)``, ``("raise", exc)``.
+    """A scripted stand-in for ``BedrockModel``: ``("sleep", s)``, ``("wait", s)``, ``("event", e)``,
+    ``("raise", exc)``. ``sleep`` is time that counts: it moves ``clock`` (if given) by ``s`` and then
+    waits ``s``; ``wait`` only waits, as scheduling would, and moves no clock.
 
     It ignores the cancel signal, like a provider that can't abort, so the wrapper must stop on its own.
     """
 
-    def __init__(self, script: list[tuple[str, Any]]) -> None:
+    def __init__(self, script: list[tuple[str, Any]], clock: StallClock | None = None) -> None:
         self.script = script
+        self.clock = clock
         self.calls: list[dict[str, Any]] = []
         self.closed = False
         self.config = {"model_id": "fake-model"}
@@ -83,7 +90,9 @@ class FakeModel:
                            **kwargs})
         try:
             for kind, value in self.script:
-                if kind == "sleep":
+                if kind == "sleep" and self.clock is not None:
+                    await self.clock.stall(value)
+                elif kind in ("sleep", "wait"):
                     await asyncio.sleep(value)
                 elif kind == "event":
                     yield value
@@ -128,7 +137,12 @@ async def collect(model: GuardedModel, messages: Any = None, **kwargs: Any) -> l
 
 def guard(script: list[tuple[str, Any]], *, entry: int = 0, deadline_s: float | None = 0.2,
           **kwargs: Any) -> tuple[GuardedModel, FakeModel]:
-    inner = FakeModel(script)
+    """A guard over a scripted fake, on a fresh :class:`StallClock` unless ``clock`` is given."""
+    if "clock" in kwargs:
+        inner = FakeModel(script)
+    else:
+        inner = FakeModel(script, clock=(stall := StallClock()))
+        kwargs["clock"] = stall
     kwargs.setdefault("stage", "dev")
     return GuardedModel(inner, entry=entry, deadline_s=deadline_s, **kwargs), inner  # type: ignore[arg-type]
 
@@ -146,7 +160,8 @@ def test_a_fast_call_passes_every_event_through_in_order(run: Any) -> None:
 
 
 def test_no_first_token_within_the_deadline_raises_model_unusable(run: Any) -> None:
-    model, inner = guard([("event", MSG_START), ("sleep", 5.0), *FULL], entry=1, deadline_s=0.15)
+    model, inner = guard([("event", MSG_START), ("sleep", 5.0), *FULL], entry=1, deadline_s=0.15,
+                         clock=time.monotonic)
     seen: list[Any] = []
 
     async def go() -> None:
@@ -225,8 +240,9 @@ def test_the_deadline_is_kept_by_the_clock_when_timers_fire_early(run: Any,
 
 def test_an_answer_just_before_the_deadline_is_kept_when_timers_fire_early(
         run: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Timers 30 ms early must not cut a call whose first token comes before the deadline."""
-    model, _ = guard([("sleep", 0.12), *FULL], deadline_s=0.2)
+    """Timers 30 ms early must not cut a call whose first token comes before the deadline: 120 ms
+    of the deadline's 200 pass, then the first token is held back past the guard's early wake-ups."""
+    model, _ = guard([("sleep", 0.12), ("wait", 0.3), *FULL], deadline_s=0.2)
 
     async def go() -> list[dict[str, Any]]:
         loop = asyncio.get_running_loop()
@@ -494,7 +510,8 @@ def test_other_arguments_reach_the_inner_model_unchanged(run: Any) -> None:
 
 
 def test_the_test_delay_holds_the_preferred_entrys_first_token(run: Any) -> None:
-    model, _ = guard([("sleep", 0.01), *FULL], entry=0, deadline_s=2.0, test_delay_s=0.25)
+    model, _ = guard([("sleep", 0.01), *FULL], entry=0, deadline_s=2.0, test_delay_s=0.25,
+                     clock=time.monotonic)
 
     async def go() -> float:
         started = time.monotonic()
@@ -507,7 +524,8 @@ def test_the_test_delay_holds_the_preferred_entrys_first_token(run: Any) -> None
 
 
 def test_a_test_delay_past_the_deadline_fails_over(run: Any) -> None:
-    model, _ = guard([("sleep", 0.01), *FULL], entry=0, deadline_s=0.1, test_delay_s=0.5)
+    model, _ = guard([("sleep", 0.01), *FULL], entry=0, deadline_s=0.1, test_delay_s=0.5,
+                     clock=time.monotonic)
     started = time.monotonic()
     with pytest.raises(ModelUnusable) as info:
         run(lambda: collect(model))

@@ -1,0 +1,526 @@
+{
+ "about": "Two customers on the number; the ZIP picks one.",
+ "format": 1,
+ "id": "login.two_records_distinct_zip",
+ "setup": {
+  "calls": false,
+  "config": {},
+  "default": null,
+  "flex": true,
+  "mode": "assisted",
+  "policy": {},
+  "resolver": []
+ },
+ "steps": [
+  {
+   "args": {
+    "ani": "+###########",
+    "trusted": true
+   },
+   "op": "incoming"
+  },
+  {
+   "args": {
+    "digit": ""
+   },
+   "op": "language"
+  },
+  {
+   "args": {
+    "digits": "#####"
+   },
+   "op": "keys"
+  }
+ ],
+ "turns": [
+  {
+   "factor_answer": [],
+   "gathers": [
+    {
+     "action": "/prod/voice/language",
+     "actionOnEmptyResult": "true",
+     "input": "dtmf",
+     "method": "POST",
+     "numDigits": "1",
+     "timeout": "3"
+    }
+   ],
+   "next": "/prod/voice/language",
+   "relay": null,
+   "routes": [
+    "/voice/incoming"
+   ],
+   "slot_resolution": [],
+   "spoken": [
+    "Welcome to OwlBank. This call may be recorded and transcribed for quality and training.",
+    "Para español, oprima dos."
+   ],
+   "status": 200,
+   "step": {
+    "args": {
+     "ani": "+###########",
+     "trusted": true
+    },
+    "op": "incoming"
+   },
+   "store": {
+    "calls": {
+     "<call>": {
+      "added": {
+       "agent_owner": null,
+       "ai_sessions": 0,
+       "ani": "+12025550102",
+       "ani_trusted": true,
+       "attempts": {},
+       "call_sid": "<call>",
+       "candidate_ids": [
+        "C-1002",
+        "C-1003"
+       ],
+       "escalation": null,
+       "expires_at": 1760086400,
+       "factors_verified": [],
+       "identity_source": "ani",
+       "interrupted_utterance": null,
+       "language": "en-US",
+       "last_spoken": null,
+       "level": 0,
+       "login_closed": false,
+       "otp_send": null,
+       "pending_result": null,
+       "pending_tool": null,
+       "prefetched": null,
+       "recap": null,
+       "relay_minted_at": null,
+       "sealed_sensitive": [],
+       "sealed_token": null,
+       "step_up_target": null,
+       "stir_verstat": "TN-Validation-Passed-A",
+       "verified_customer_id": null,
+       "welcome_offer": null,
+       "welcome_prepared": null,
+       "ws_nonce_hash": null
+      }
+     },
+     "<call>#session": {
+      "added": {
+       "call_sid": "<call>#session",
+       "collected": [],
+       "conversation_id": null,
+       "ended": false,
+       "ended_at": null,
+       "expires_at": 1760086400,
+       "flow": null,
+       "flow_seq": 0,
+       "keyed_tries": 0,
+       "lookup": "ok",
+       "relay_failures": 0,
+       "stepups": 0,
+       "stream_reconnects": 0,
+       "welcome_requested": false
+      }
+     }
+    },
+    "segments": {
+     "<call>|1": {
+      "added": {
+       "ani_match_counts": true,
+       "ani_present": true,
+       "ani_trusted": true,
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "seq": 1,
+       "stir_verstat": "TN-Validation-Passed-A",
+       "ts": 1760000000,
+       "type": "call_start"
+      }
+     },
+     "<call>|2": {
+      "added": {
+       "call_sid": "<call>",
+       "count": 2,
+       "expires_at": 1760086400,
+       "outcome": "multiple",
+       "seq": 2,
+       "ts": 1760000000,
+       "type": "lookup"
+      }
+     },
+     "<call>|3": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "Welcome to OwlBank. This call may be recorded and transcribed for quality and training.",
+       "seq": 3,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|4": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "Para español, oprima dos.",
+       "seq": 4,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     }
+    }
+   },
+   "turn": "login.two_records_distinct_zip#00",
+   "verbs": [
+    {
+     "Gather": [
+      "Say",
+      "Say"
+     ]
+    },
+    "Redirect"
+   ]
+  },
+  {
+   "factor_answer": [],
+   "gathers": [
+    {
+     "action": "/prod/voice/factor",
+     "actionOnEmptyResult": "true",
+     "finishOnKey": "#",
+     "input": "dtmf speech",
+     "language": "en-US",
+     "method": "POST",
+     "numDigits": "5",
+     "speechModel": "deepgram_nova-3",
+     "speechTimeout": "3",
+     "timeout": "3"
+    }
+   ],
+   "next": "/prod/voice/factor",
+   "relay": null,
+   "routes": [
+    "/voice/language"
+   ],
+   "slot_resolution": [],
+   "spoken": [
+    "Please say or enter your five-digit ZIP code. If you can't, press pound."
+   ],
+   "status": 200,
+   "step": {
+    "args": {
+     "digit": ""
+    },
+    "op": "language"
+   },
+   "store": {
+    "calls": {
+     "<call>#session": {
+      "changed": {
+       "flow": {
+        "api_calls": 0,
+        "earlier_strikes": 0,
+        "factor": "zip",
+        "kind": "login",
+        "modes": {
+         "otp": {
+          "capped": null,
+          "ceiling": "assisted",
+          "configured": "assisted",
+          "effective": "assisted",
+          "source": "default"
+         },
+         "phone": {
+          "capped": null,
+          "ceiling": "assisted",
+          "configured": "assisted",
+          "effective": "assisted",
+          "source": "default"
+         },
+         "ssn4": {
+          "capped": null,
+          "ceiling": "assisted",
+          "configured": "assisted",
+          "effective": "assisted",
+          "source": "default"
+         },
+         "zip": {
+          "capped": null,
+          "ceiling": "assisted",
+          "configured": "assisted",
+          "effective": "assisted",
+          "source": "default"
+         }
+        },
+        "pending": null,
+        "reminders": 0,
+        "repeats": 0,
+        "seq": 1,
+        "spoken": [
+         {
+          "template": "<key>",
+          "text": "Please say or enter your five-digit ZIP code. If you can't, press pound."
+         }
+        ],
+        "target_level": 1,
+        "tool": null,
+        "tries": {
+         "zip": 0
+        }
+       },
+       "flow_seq": 1
+      }
+     }
+    },
+    "segments": {
+     "<call>|5": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "outcome": "en-US",
+       "prompt_key": "<key>",
+       "seq": 5,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|6": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "Please say or enter your five-digit ZIP code. If you can't, press pound.",
+       "seq": 6,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|7": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "factor": "zip",
+       "seq": 7,
+       "ts": 1760000000,
+       "type": "factor_asked"
+      }
+     }
+    }
+   },
+   "turn": "login.two_records_distinct_zip#01",
+   "verbs": [
+    {
+     "Gather": [
+      "Say"
+     ]
+    }
+   ]
+  },
+  {
+   "factor_answer": [
+    {
+     "call_sid": "<call>",
+     "capped": null,
+     "ceiling": "assisted",
+     "configured_mode": "assisted",
+     "digit_count": 5,
+     "effective_mode": "assisted",
+     "event": "factor_answer",
+     "factor": "zip",
+     "flow": "login",
+     "input_source": "dtmf",
+     "match": "exact",
+     "mode_source": "default",
+     "model": "not_called",
+     "result_kind": "value",
+     "source": "dtmf",
+     "speech_present": false,
+     "tries": 0
+    }
+   ],
+   "gathers": [],
+   "next": "/prod/voice/connect-action",
+   "relay": {
+    "conversationConfiguration": "conv_configuration_dddddddddddddddddddddddddd",
+    "dtmfDetection": "false",
+    "events": "speaker-events",
+    "interruptible": "speech",
+    "language": "en-US",
+    "parameters": {
+     "callSid": "<call>"
+    },
+    "speechModel": "nova-3-general",
+    "transcriptionLanguage": "en-US",
+    "transcriptionProvider": "Deepgram",
+    "ttsProvider": "ElevenLabs",
+    "url": "/ws?n=<minted2>",
+    "voice": "UgBBYS2sOqTuMpoF3BR0-v4_turbo",
+    "welcomeGreeting": "Hi Jordan. I am the OwlBank virtual agent. How can I help you today?"
+   },
+   "routes": [
+    "/voice/factor"
+   ],
+   "slot_resolution": [
+    {
+     "answer": "none",
+     "asked": "none",
+     "call_sid": "<call>",
+     "capped": null,
+     "ceiling": "assisted",
+     "configured_mode": "assisted",
+     "correction": false,
+     "correction_of": null,
+     "effective_mode": "assisted",
+     "expires_at": 1760086400,
+     "flow": "login",
+     "match": "exact",
+     "mode_source": "default",
+     "model": "not_called",
+     "seq": 8,
+     "slot": "zip",
+     "source": "dtmf",
+     "tries": 0,
+     "ts": 1760000000,
+     "type": "slot_resolution",
+     "value": "98102"
+    }
+   ],
+   "spoken": [
+    "Hi Jordan. I am the OwlBank virtual agent. How can I help you today?"
+   ],
+   "status": 200,
+   "step": {
+    "args": {
+     "digits": "#####"
+    },
+    "op": "keys"
+   },
+   "store": {
+    "calls": {
+     "<call>": {
+      "changed": {
+       "candidate_ids": [
+        "C-1003"
+       ],
+       "factors_verified": [
+        "ani_match",
+        "zip"
+       ],
+       "last_spoken": {
+        "expires_at": 1760000600,
+        "sealed": "<sealed:sealed>"
+       },
+       "level": 1,
+       "sealed_token": "<sealed:sealed_token>",
+       "verified_customer_id": "C-1003",
+       "ws_nonce_hash": "<minted2:hash>"
+      }
+     },
+     "<call>#session": {
+      "changed": {
+       "collected": [
+        {
+         "at_api_call": 0,
+         "flow_seq": 1,
+         "name": "zip",
+         "slot_type": "digits",
+         "verified": true
+        }
+       ],
+       "flow": null
+      }
+     }
+    },
+    "segments": {
+     "<call>|10": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "Hi Jordan. I am the OwlBank virtual agent. How can I help you today?",
+       "seq": 10,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|11": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "level": 1,
+       "outcome": "connect",
+       "seq": 11,
+       "to": "ai",
+       "ts": 1760000000,
+       "type": "handoff"
+      }
+     },
+     "<call>|8": {
+      "added": {
+       "answer": "none",
+       "asked": "none",
+       "call_sid": "<call>",
+       "capped": null,
+       "ceiling": "assisted",
+       "configured_mode": "assisted",
+       "correction": false,
+       "correction_of": null,
+       "effective_mode": "assisted",
+       "expires_at": 1760086400,
+       "flow": "login",
+       "match": "exact",
+       "mode_source": "default",
+       "model": "not_called",
+       "seq": 8,
+       "slot": "zip",
+       "source": "dtmf",
+       "tries": 0,
+       "ts": 1760000000,
+       "type": "slot_resolution",
+       "value": "98102"
+      }
+     },
+     "<call>|9": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "factors": [
+        "zip"
+       ],
+       "level": 1,
+       "outcome": "verified",
+       "seq": 9,
+       "ts": 1760000000,
+       "type": "verification"
+      }
+     }
+    },
+    "tokens": {
+     "<minted1:hash>": {
+      "added": {
+       "call_sid": "<call>",
+       "customer_id": "C-1003",
+       "expires_at": 1760001800,
+       "issued_at": 1760000000,
+       "level": 1,
+       "revoked": false,
+       "token_hash": "<minted1:hash>"
+      }
+     }
+    }
+   },
+   "turn": "login.two_records_distinct_zip#02",
+   "verbs": [
+    {
+     "Connect": [
+      {
+       "ConversationRelay": [
+        "Parameter"
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

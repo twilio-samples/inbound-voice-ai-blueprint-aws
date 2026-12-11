@@ -26,6 +26,7 @@ from hypothesis import HealthCheck, event, example, given, settings
 from hypothesis import strategies as st
 
 import lambdas.frontdoor.slotflow as fd_slotflow
+from owlbank.slots import collector as slot_collector
 from lambdas.frontdoor import state as sessions
 from lambdas.frontdoor.app import FrontDoor
 from owlbank import segments, sensitive
@@ -112,14 +113,14 @@ def test_registry_after_each_load_and_one_answering_turn(steps: list[tuple[int, 
     h.app.d.policy = POLICY
     instances = [_Instance(h), _Instance(h)]
     results: list[Any] = []
-    real_resolve = fd_slotflow.resolve
+    real_resolve = slot_collector.resolve
 
     def spy(slot: Any, **kw: Any) -> Any:
         res = real_resolve(slot, **kw)
         results.append((slot, res))
         return res
 
-    monkeypatch.setattr(fd_slotflow, "resolve", spy)
+    monkeypatch.setattr(slot_collector, "resolve", spy)
     with instances[0].active() as h0:
         h0.start(CALL, THOMAS)
     accepted: set[str] = set()

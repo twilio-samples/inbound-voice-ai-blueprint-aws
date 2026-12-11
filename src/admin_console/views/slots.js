@@ -18,8 +18,18 @@
 // flows and slots would then call a model, and shows that in the confirmation; the danger variant
 // is used when the preview warns of a move away from deterministic, or generative is turned on.
 //
+// Resolver text: per slot the resolver hint, and per slot use (GET /slots lists each
+// slot's uses) its prompt set, the hint and worked examples that override the slot's (marked), and
+// a read-only view of the whole resolver prompt (GET /slot-uses/<id>/resolver-prompt): the system
+// text and the type's guidance are shown read-only, the editable parts say which item holds them,
+// and a part from the catalog says when the prompts route keeps it read-only. A hint or example
+// edit (PUT /slots/<name> or PUT /slot-uses/<id>) is marked as needing revalidation, before and
+// after the save.
+//
 // The warning, the effective keypad-only, the effective-mode table and every warning come
-// from the API (the front door's own rules); the view never recomputes them.
+// from the API (the front door's own rules); the view never recomputes them. Likewise the slot
+// types: GET /slots lists each registered type, whether its slots declare their own options and
+// the constraints it accepts, so the view names no type itself.
 
 import { badge, card, emptyState, langBadge, langName, pageHeader, panel, tableWrap, toast } from "../lib/components.js";
 import { clear, field, h, icon, markInvalid } from "../lib/dom.js";
@@ -184,6 +194,95 @@ function cellSelect(select) {
 const splitAliases = (text) => String(text ?? "").split(",").map((a) => a.trim()).filter(Boolean);
 const sameList = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
+/** GET /slots' `types` as a map from type name to `{ options, constraints }`; malformed entries are skipped. */
+export function typeIndex(types) {
+  const out = new Map();
+  for (const t of list(types)) {
+    if (!isObj(t) || typeof t.name !== "string" || t.name === "") continue;
+    out.set(t.name, {
+      options: t.options === true,
+      constraints: list(t.constraints).filter((c) => typeof c === "string" && c !== ""),
+    });
+  }
+  return out;
+}
+
+/** The constraint hint for one type: the constraint names it accepts, or that it takes none. */
+export function constraintHint(t) {
+  return t && t.constraints.length ? `Constraints: ${t.constraints.join(", ")}` : "No constraints";
+}
+
+/** Every registered slot type with its constraint hint, as GET /slots lists them; none when it lists none. */
+function typesCard(types) {
+  if (!types.size) return null;
+  const el = card({
+    label: "Slot types",
+    description: "The types a slot may declare in the policy file, and the constraints each accepts.",
+  }, h("ul", {}, [...types].map(([name, t]) => h("li", { "data-type": name },
+    h("code", {}, name), `: ${constraintHint(t)}`, t.options ? "; the slot lists its own options" : ""))));
+  el.setAttribute("data-types", "");
+  return el;
+}
+
+
+// ---------------------------------------------------------------- resolver text (hints, examples, prompt view)
+
+/** Shown next to every hint and example form, and after a save that changed one. */
+export const REVALIDATION_NOTE = "Hints and examples are prompt text the resolver validation record hashes. After an "
+  + "edit the offline test fails, and seeding refuses it, until a passing scripts/resolver_suite.py run rewrites "
+  + "data/resolver_validation.json. A reseed from the seed file replaces this edit.";
+/** The marker on a use that sets its own hint or examples. */
+export const OVERRIDE_BADGE = "overrides the slot";
+
+const jsonText = (v) => JSON.stringify(v, null, 2);
+
+/** The marker text for a use: which of the slot's resolver texts it replaces, or null. */
+export function overrideText(use) {
+  const hint = list(use && use.hint_override);
+  const examples = list(use && use.examples_override);
+  if (!hint.length && !examples.length) return null;
+  return [hint.length ? `hint (${hint.join(", ")})` : null, examples.length ? `examples (${examples.join(", ")})` : null]
+    .filter(Boolean).join(" and ");
+}
+
+/** The text of a use's override marker: empty when it overrides nothing. */
+const markerText = (use) => (overrideText(use) ? `${OVERRIDE_BADGE}: ${overrideText(use)}` : "");
+
+/** The prompt set as ordered "kind: key" lines. */
+export function promptSetLines(prompts) {
+  const kinds = ["initial", "noInput1", "noInput2", "noMatch1", "noMatch2"];
+  const p = isObj(prompts) ? prompts : {};
+  return kinds.filter((k) => typeof p[k] === "string").map((k) => `${k}: ${p[k]}`);
+}
+
+/**
+ * The whole resolver prompt for one use and language, as GET /slot-uses/<id>/resolver-prompt sends it:
+ * the system text and the type's guidance read-only, then each editable part with where it is held, then
+ * the sample payload. The view assembles nothing itself.
+ */
+export function promptView(body) {
+  const parts = list(body && body.parts).filter(isObj).map((p) => {
+    const src = isObj(p.source) ? p.source : {};
+    const where = p.editable === true
+      ? `Editable: ${src.item ?? "?"}.${src.field ?? "?"}${p.from ? ` (from the ${p.from})` : " (not set)"}`
+      : src.kind === "catalog"
+        ? `Catalog entry ${src.key}${src.editable ? " (editable on the Prompts page)" : " (read-only here: " + dash(src.reason) + ")"}`
+        : "Read-only: built into the code";
+    const content = typeof p.text === "string" ? p.text : jsonText(list(p.examples));
+    return h("div", { "data-part": p.name, "data-editable": String(p.editable === true) },
+      h("h4", {}, String(p.name).replaceAll("_", " ")),
+      h("p.hint", {}, where, p.included === false ? " - left out of this slot's requests" : null),
+      h("pre", {}, content === "" ? "(none)" : content));
+  });
+  return h("div", { "data-prompt": body && body.id, "data-lang": body && body.lang },
+    h("p.note", {}, "The system text, then the type's guidance, language notes, hint and examples, are what the "
+      + "model gets. The hint, examples and notes travel in the request, not the system text."),
+    parts,
+    h("div", { "data-part": "payload" }, h("h4", {}, "Sample request"),
+      h("pre", {}, jsonText(body && body.payload)),
+      h("p.hint", {}, `The caller's reply goes after it, between <reply> tags (here: ${dash(body && body.reply_placeholder)}).`)));
+}
+
 export async function slotsView(main, ctx) {
   const head = {
     title: "Slots",
@@ -195,6 +294,9 @@ export async function slotsView(main, ctx) {
   const editable = canEdit(ctx.user);
   const admin = isAdmin(ctx.user);
   const slots = list(data.slots);
+  const types = typeIndex(data.types);
+  /** Whether the slot's type declares its own options (spoken names, aliases, the confirm hint). */
+  const declaresOptions = (s) => types.get(s.type)?.options === true;
   const header = pageHeader(head);
   const resolutionData = isObj(data.slot_resolution) ? data.slot_resolution : null;
   const problems = [
@@ -216,7 +318,7 @@ export async function slotsView(main, ctx) {
 
   // The option spoken names are catalog prompts: their revs come from GET /prompts, read now so
   // a save is checked against what was shown.
-  const choiceSlots = slots.filter((s) => s.loaded !== false && s.type === "choice" && Array.isArray(s.options));
+  const choiceSlots = slots.filter((s) => s.loaded !== false && declaresOptions(s) && Array.isArray(s.options));
   const promptRevs = new Map(); // option.<slot>.<value> -> rev
   const promptsRead = new Set(); // slot names whose prompt revs were read
   await Promise.all(choiceSlots.map(async (s) => {
@@ -296,7 +398,7 @@ export async function slotsView(main, ctx) {
       disabled: !editable, "data-field": `slot#${s.name}.confirm`, "aria-label": `${s.name}: confirm`,
     });
     select.addEventListener("change", () => onConfirm(s, select));
-    if (s.type !== "choice") return cellSelect(select);
+    if (!declaresOptions(s)) return cellSelect(select);
     const hint = h("p.hint", { id: `confirm-hint-${encodeURIComponent(s.name)}`, "data-confirm-hint": s.name }, CHOICE_NEVER_HINT);
     select.setAttribute("aria-describedby", hint.id);
     return [cellSelect(select), hint];
@@ -729,6 +831,154 @@ export async function slotsView(main, ctx) {
     return el;
   }
 
+
+  // ---------------------------------------------------------------- resolver text
+
+  const textHolders = new Map(); // slot name -> element holding its resolver text section
+
+  /**
+   * One form for a resolver hint and examples (a slot's or a use's override): a hint input and an
+   * examples JSON text area per language. `item` is the API's name for the item (`slot#zip`,
+   * `use#login.zip`); `send(body)` PUTs it. Sends only what changed; `null` removes the text.
+   */
+  function textsForm({ item, hint, examples, rev, send, onSaved }) {
+    // The form's own idea of what is saved: it moves to each response, so a second save carries the new rev.
+    const langs = languages.length ? languages : [...new Set([...Object.keys(hint), ...Object.keys(examples)])];
+    const inputs = {};
+    const areas = {};
+    const fields = langs.map((lang) => {
+      inputs[lang] = h("input", { type: "text", value: hint[lang] ?? "", maxlength: "300", disabled: !editable,
+        "data-field": `${item}.resolverHint.${lang}` });
+      areas[lang] = h("textarea", { rows: "4", disabled: !editable, spellcheck: "false",
+        "data-field": `${item}.resolverExamples.${lang}` });
+      areas[lang].value = list(examples[lang]).length ? jsonText(examples[lang]) : "";
+      return h("div", { "data-lang": lang },
+        field(["Hint ", langBadge(lang)], inputs[lang],
+          "At most 300 characters, no run of four digits. It adds to the type's guidance and never replaces it.").wrap,
+        field(["Examples ", langBadge(lang)], areas[lang],
+          "A JSON list of {\"said\", \"answer\"} (at most 8; \"none\" for no value; an optional \"kind\").").wrap);
+    });
+    const formStatus = h("div", { "aria-live": "polite" });
+    const form = h("form", { "data-resolver-form": item, novalidate: true },
+      h("p.note", { "data-revalidation": "" }, REVALIDATION_NOTE),
+      fields,
+      formStatus,
+      editable ? h("button.sm", { type: "submit" }, "Save hint and examples") : null);
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const body = {};
+      const nextHint = Object.fromEntries(langs.filter((l) => inputs[l].value.trim() !== "").map((l) => [l, inputs[l].value.trim()]));
+      const nextExamples = {};
+      for (const l of langs) {
+        const raw = areas[l].value.trim();
+        if (raw === "") continue;
+        let parsed;
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          parsed = null;
+        }
+        if (!Array.isArray(parsed)) {
+          markInvalid(areas[l], "must be a JSON list of {said, answer} objects");
+          areas[l].focus();
+          return;
+        }
+        nextExamples[l] = parsed;
+      }
+      if (JSON.stringify(nextHint) !== JSON.stringify(hint)) body.resolverHint = Object.keys(nextHint).length ? nextHint : null;
+      if (JSON.stringify(nextExamples) !== JSON.stringify(examples)) {
+        body.resolverExamples = Object.keys(nextExamples).length ? nextExamples : null;
+      }
+      if (!Object.keys(body).length) {
+        clear(formStatus, panel({ tone: "info" }, "Nothing to save: no hint or example changed."));
+        return;
+      }
+      const yours = { rev, ...body };
+      const res = await save(formStatus, () => send(yours),
+        { yours, form, button: ev.submitter, onReload: () => slotsView(main, ctx) });
+      if (!res) return;
+      const saved = onSaved(res);
+      if (saved) ({ hint, examples, rev } = saved);
+      if (res.needs_revalidation === true) {
+        formStatus.append(panel({ tone: "warning", title: "Needs revalidation" },
+          h("p", {}, isObj(res.revalidation) ? res.revalidation.message : REVALIDATION_NOTE)));
+      }
+    });
+    return form;
+  }
+
+  /** The use's panel: its prompt set, the override marker, its hint and example form, the assembled prompt. */
+  function usePanel(s, u) {
+    const view = h("div", { "data-prompt-holder": u.id });
+    const langSelect = selectOf((languages.length ? languages : ["en-US"]).map((l) => [l, l]), undefined,
+      { "aria-label": `${u.id}: language of the assembled prompt`, "data-field": `${u.id}.lang` });
+    const show = h("button.sm", { type: "button" }, "Show assembled prompt");
+    show.addEventListener("click", async () => {
+      try {
+        clear(view, promptView(await ctx.api.get(["slot-uses", u.id, "resolver-prompt"], { lang: langSelect.value })));
+      } catch (err) {
+        clear(view, errorPanel(err));
+      }
+    });
+    const markerEl = h("span", { "data-override": u.id }, markerText(u));
+    const form = textsForm({
+      item: `use#${u.id}`, hint: isObj(u.resolverHint) ? u.resolverHint : {},
+      examples: isObj(u.resolverExamples) ? u.resolverExamples : {}, rev: u.rev,
+      send: (body) => ctx.api.put(["slot-uses", u.id], body),
+      onSaved: (res) => {
+        if (!isObj(res.use)) return null;
+        const cur = current.get(s.name);
+        if (cur) current.set(s.name, { ...cur, uses: list(cur.uses).map((x) => (x.id === u.id ? res.use : x)) });
+        markerEl.textContent = markerText(res.use);
+        return { hint: isObj(res.use.resolverHint) ? res.use.resolverHint : {},
+          examples: isObj(res.use.resolverExamples) ? res.use.resolverExamples : {}, rev: res.use.rev };
+      },
+    });
+    const holder = h("div", { "data-use-form": u.id }, form);
+    return h("section", { "data-use": u.id },
+      h("h4", {}, h("code", {}, u.id), " ", markerEl,
+        " ", h("a", { href: `#/audit?item=${encodeURIComponent(`policy#use#${u.id}`)}` }, "History")),
+      h("ul", { "data-prompt-set": u.id }, promptSetLines(u.prompts).map((line) => h("li", {}, h("code", {}, line)))),
+      holder,
+      h("div", {}, field("Language", langSelect).wrap, show),
+      view);
+  }
+
+  function textsSection(s) {
+    const cur = current.get(s.name) || s;
+    const slotForm = textsForm({
+      item: `slot#${cur.name}`, hint: isObj(cur.resolverHint) ? cur.resolverHint : {},
+      examples: isObj(cur.resolverExamples) ? cur.resolverExamples : {}, rev: cur.rev,
+      send: (body) => ctx.api.put(["slots", cur.name], body),
+      onSaved: (res) => {
+        if (!isObj(res.slot)) return null;
+        place(res.slot);
+        return { hint: isObj(res.slot.resolverHint) ? res.slot.resolverHint : {},
+          examples: isObj(res.slot.resolverExamples) ? res.slot.resolverExamples : {}, rev: res.slot.rev };
+      },
+    });
+    const uses = list(cur.uses).filter(isObj);
+    return h("fieldset", { "data-slot-texts": cur.name },
+      h("legend", {}, h("code", {}, cur.name), " resolver text"),
+      h("p.note", {}, "The slot's own hint and examples; a use below may replace them for its place."),
+      slotForm,
+      uses.length ? uses.map((u) => usePanel(cur, u)) : h("p.hint", {}, "No use asks this slot."));
+  }
+
+  function textsCard() {
+    const shown = slots.filter((s) => s.loaded !== false);
+    if (!shown.length) return null;
+    for (const s of shown) textHolders.set(s.name, h("div", { "data-texts-holder": s.name }));
+    for (const s of shown) clear(textHolders.get(s.name), textsSection(s));
+    const el = card({
+      title: "Resolver hints, examples and uses",
+      description: "What the resolver is told about each slot, and each place a slot is asked (a use): its prompt set "
+        + "and the hint and examples it overrides. Prompt wording is edited on the Prompts page.",
+    }, [...textHolders.values()]);
+    el.setAttribute("data-resolver-texts", "");
+    return el;
+  }
+
   // ---------------------------------------------------------------- the page
 
   for (const s of slots) place(s);
@@ -749,6 +999,8 @@ export async function slotsView(main, ctx) {
       flush: true,
       label: "Slots",
     }, tableWrap(table)),
+    typesCard(types),
+    textsCard(),
     resolution ? resolutionHolder : null,
     [...optionHolders.values()],
     editable ? null : h("p.note", {}, "Your group can view only."),

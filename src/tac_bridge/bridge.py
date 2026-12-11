@@ -733,10 +733,6 @@ class _Hop:
 #: State-changing tools are never here: they run only after the scripted confirmation.
 PREFETCH_TOOLS: frozenset[str] = frozenset({"get_balance"})
 
-#: What :func:`_race_timer` yields when the timer fires before the next agent event.
-_TIMER = object()
-
-
 @dataclass(frozen=True, slots=True)
 class _Mask:
     """A masking phrase yielded this turn for a tool call."""
@@ -859,22 +855,6 @@ async def _race_deadlines(events: AsyncIterator[Any], deadlines: _Deadlines) -> 
                 task.cancel()
                 await asyncio.wait({task})
         yield ev
-
-
-async def _race_timer(events: AsyncIterator[Any], timeout_s: float | None) -> AsyncGenerator[Any, None]:
-    """``events``, plus one :data:`_TIMER` if no text or tool call arrived within ``timeout_s``
-    (the timer race, now a thin wrapper of :func:`_race_deadlines`)."""
-    deadlines = _Deadlines()
-    if timeout_s is not None:
-        deadlines.arm("timer", time.monotonic() + timeout_s)
-    async with aclosing(_race_deadlines(events, deadlines)) as stream:
-        async for ev in stream:
-            if isinstance(ev, _Fired):
-                yield _TIMER
-                continue
-            if isinstance(ev, (TextDelta, ToolCall)):
-                deadlines.cancel("timer")  # speech or a tool call came first: no acknowledgement
-            yield ev
 
 
 async def _one(aw: Awaitable[Any]) -> AsyncGenerator[Any, None]:
@@ -2061,8 +2041,9 @@ class Bridge:
         # must see that too, or end_call's pending check refuses on a finished step.
         view = replace(view, pending_tool=None, pending_result=None)
         welcome = await self._session_welcome(call_sid, view)
+        welcome_over_turn = False
         if welcome:
-            self._place_welcome(call_sid, hop, welcome)
+            welcome_over_turn = self._place_welcome(call_sid, hop, welcome)
         try:
             system_prompts, per_call, clock = await self._system_prompt(context, view)
         except Exception as exc:
@@ -2078,6 +2059,7 @@ class Bridge:
         reasoning = ReasoningFilter(keep=stats.span is not None)
         silent = SilentFilter()
         planner = self._planner(call_sid)  # One per turn, from the current policy
+        planner.welcome_playing = welcome_over_turn
         tm = _TurnMask(planner)
         try:
             async with aclosing(self._hops(context, call_sid, view, hop, system_prompts, system_suffix,
@@ -2089,23 +2071,25 @@ class Bridge:
                 self._log_skip(p.tool, p.phrase_key, SKIP_TURN_ENDED, stats, p)
             _reasoning_removed(reasoning, stats)
 
-    def _place_welcome(self, call_sid: str, hop: _Hop, welcome: str) -> None:
+    def _place_welcome(self, call_sid: str, hop: _Hop, welcome: str) -> bool:
         """Where the session's welcome goes in the agent's history. A tool result pending (a
         re-entry after a hand-off): a ``welcome`` field in that result's envelope, since the agent's
         ``toolUse`` must be followed directly by its ``toolResult``; taken now. Else the synthetic
         pair, recorded before the hop's agent call (:meth:`_record_welcome`), and taken only once
-        recorded."""
+        recorded. Returns whether the welcome plays as this turn starts (a re-entry after a
+        hand-off, the welcome put into the tool result), which is when the timed acknowledgement must stay silent."""
         if not hop.tool_results:
             hop.welcome = welcome
-            return
+            return False
         self._welcome_taken(call_sid)
         first = hop.tool_results[0]
         if not isinstance(first.content, Mapping):
             emit(log, logging.WARNING, "welcome_not_recorded", reason="text_result",
                  decision="welcome_not_recorded")
-            return
+            return False
         hop.tool_results[0] = ToolResult(first.tool_use_id, {**first.content, "welcome": welcome}, first.status)
         emit(log, logging.INFO, "welcome_recorded", path="envelope", chars=len(welcome))
+        return True
 
     async def _hops(self, context: Any, call_sid: str, view: CallView, hop: _Hop | None,
                     system_prompts: Mapping[str, str], system_suffix: str, filters: _TextFilters,

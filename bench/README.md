@@ -1,12 +1,13 @@
 # Latency benchmarks
 
-Four scripts in `scripts/bench/` measure latency on your own deployment. Each writes JSON to `bench/results/`, which is git-ignored and created on the first run, so your runs are never committed by accident. Run every command from the repository root.
+Four scripts in `scripts/bench/` measure latency on your own deployment, and a fifth, `slot_path_bench.py`, times the front door's slot code offline. Each writes JSON to `bench/results/`, which is git-ignored and created on the first run, so your runs are never committed by accident. Run every command from the repository root.
 
 | Script | Measures | Needs |
 |---|---|---|
 | `agent_bench.py` | The agent stage alone: fixed caller scenarios through the bridge's `AgentClient` interface, every streamed event timed. Repeatable, no phone | AWS credentials for the account the stack is deployed in |
 | `call_latency.py` | Real calls end to end, from the deployed system's logs and the agent's per-model-call timings | Calls made since the `--since` time, and read access to their CloudWatch Logs |
 | `slot_model_bench.py` | The model-assisted slot resolver per mode: latency, tokens and cost per 1,000 calls over fixed synthetic answers | AWS credentials, and Bedrock model-invocation logging that is off or doesn't log text (see "Logging guard" below) |
+| `slot_path_bench.py` | The slot code alone: the partial-result check and the final answer's deterministic decision, per call, over the golden corpus's answers | Nothing: offline, no AWS |
 | `handshake_timer.py` | The WebSocket handshake to the AgentCore Runtime, on new and on pre-warmed sessions (`bridgeHosting=agentcore` only) | AWS credentials, and `infra/cdk-outputs.json` or `--runtime-arn` |
 
 ## Prerequisites
@@ -145,7 +146,7 @@ For `bridgeHosting=agentcore`. It times the WebSocket handshake to the Runtime o
 
 ## Slot model bench
 
-`slot_model_bench.py` measures the model a slot answer reaches: latency, tokens per call and cost per 1,000 calls. Every utterance is synthetic and fictional: 44 fixed cases, five slot types (`digits`, `yes_no`, `choice`, `amount`, `date`) in en-US and es-US, in five categories (`clean`, `messy`, `self_corrected`, `choice`, `off_script`).
+`slot_model_bench.py` measures the model a slot answer reaches: latency, tokens per call and cost per 1,000 calls. Every utterance is synthetic and fictional: the 58 cases tagged `bench` in the shared cases file `data/resolver_cases.json` (also read by `scripts/check_resolver.py`), six slot types (`digits`, `yes_no`, `choice`, `currency`, `number`, `date`) in en-US and es-US, in five categories (`clean`, `messy`, `self_corrected`, `choice`, `off_script`).
 
 ```bash
 uv run python scripts/bench/slot_model_bench.py --list                                  # the cases, offline
@@ -172,7 +173,7 @@ The resolver sees what it sees on a call: the caller's words, unredacted, for a 
 | `price` | The price used, with its source and dates |
 | `logging_check` | Each guard Region's verdict: `off`, `on_no_text` |
 | `cases`, `repeats`, `warmup` | The run's size |
-| `latency_stop` | `threshold_ms` (1000), `p90_ms` per mode, `over`, `stop` and `message` |
+| `latency_stop` | `threshold_ms` (1100), `p90_ms` per mode, `over`, `stop` and `message` |
 | `modes.<mode>.adapter` | `mode`, `model_id`, `budget_ms`, `max_tokens` |
 | `modes.<mode>.summary` | `overall`, `by_slot_type`, `by_lang` and `by_category`, each with `answers`, `model_calls`, `errors` (bench failures, not model outcomes), `latency_p50_ms`, `latency_p90_ms`, `latency_max_ms`, `server_latency_p50_ms`, `server_latency_p90_ms` (Bedrock's `metrics.latencyMs`), `input_tokens_mean` (uncached input only: with the prompt cache, Bedrock reports cached tokens separately), `output_tokens_mean`, `cost_per_1000_usd` (from uncached input and output only, so it slightly understates the cost of cache reads and writes), `model_outcomes` (`ok`, `timeout`, `error`, `refusal`, `malformed`, `ungrounded`), `fallback` (`accepted` or the reason: `missing`, `lang`, `placeholder`, `number`, `length`), `fallback_rate`, `kinds` and `correct_rate` |
 | `modes.<mode>.samples[]` | One per answer: `case_id`, `slot_type`, `lang`, `category`, `latency_ms`, `input_tokens`, `output_tokens`, `server_latency_ms`, `kind`, `correct`, `error`, `model_calls`, `fallback`, `mode`, `effective_mode` |
@@ -182,3 +183,15 @@ Latency is measured around the engine call over the answers that called the mode
 **Price.** Claude Haiku 5.5 on-demand, Standard (in-Region) rates, which the `us.` geographic profile is billed at, from the `PRICES` table in the script (with its source and date). Check it against the current AWS price list before you rely on the cost. `cost_per_1000_usd` is 1000 times the mean per-call `in x p_in + out x p_out`. A model with no price in `PRICES` is an error, never a zero cost.
 
 **Latency stop.** If any mode's p90 is over 1.0 s, the run prints a `STOP` line to stdout and stderr, records `stop: true` in the `latency_stop` field and exits 3. A resolver that slow adds a noticeable pause to a spoken answer: cover the wait with a catalog phrase and a `<Redirect>` while the resolver runs, or lower the resolver budget, before you go on.
+
+## Slot path bench
+
+`slot_path_bench.py` times the front door's slot decisions, offline: `collect_partial` (run for every partial result while the caller speaks) and `collect` in `deterministic` mode (the final answer with no model call). The inputs are every spoken answer, partial and keypad entry of the golden corpus (`tests/component/golden/corpus.py`), each run against the ZIP, SSN-4, keyed-in phone and card questions. The budget is 1 ms per call.
+
+```bash
+uv run python scripts/bench/slot_path_bench.py
+uv run python scripts/bench/slot_path_bench.py --repeat 20 --label after-change
+uv run python scripts/bench/slot_path_bench.py --limit 10 --no-write
+```
+
+**Result file:** `bench/results/slot_path-<label>-<UTC>.json`. Per path (`partial`, `parse`): `calls`, `mean_us`, `p50_us`, `p95_us`, `p99_us`, `max_us` (microseconds) and `within_budget` (mean and p99 both within 1 ms). It holds no input text.

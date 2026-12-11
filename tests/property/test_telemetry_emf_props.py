@@ -35,7 +35,7 @@ from opentelemetry.sdk.util.instrumentation import InstrumentationScope
 
 from owlbank.telemetry import exporters as ex
 
-BOUNDED = {"Service", "Environment", "tool_name"}
+BOUNDED = {"Service", "Environment", "tool_name", "model_id"}
 
 
 def metrics_data_for(name: str, unit: str, points: list, kind: str = "gauge") -> MetricsData:

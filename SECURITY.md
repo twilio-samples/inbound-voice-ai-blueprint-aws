@@ -6,11 +6,13 @@ This blueprint is not a production-ready solution. It deploys with fictional dat
 
 The code is checked with static analysis (bandit, cdk-nag) and security tests. That lowers the risk of the example. It does not make the example safe to run with real customers, and it is not a substitute for your own review.
 
-## Reporting a problem
+## Reporting a vulnerability
 
-This is example code, not a supported product. It has no security SLA and no private reporting channel. If you find a security problem in this repository, open a GitHub issue that describes the file or component, the steps to reproduce it and the impact you expect. Don't include real customer data, real phone numbers or credentials.
+**Please don't report security vulnerabilities through public GitHub issues, pull requests or discussions.**
 
-To report a vulnerability in a Twilio product or service itself, use Twilio's [Vulnerability Disclosure Program](https://www.twilio.com/en-us/security/vulnerability-disclosure-program).
+Report them, whether they're in this repository or in a Twilio product or service, through Twilio's [Vulnerability Disclosure Program](https://www.twilio.com/en-us/security/vulnerability-disclosure-program). Reports there reach Twilio's Product Security team, who triage them. Include the file or component affected, the steps to reproduce it and the impact you expect. Don't include real customer data, real phone numbers or credentials.
+
+This is example code, not a supported product: response times are set by the Vulnerability Disclosure Program, not by this repository. Give Twilio reasonable time to investigate before you disclose an issue publicly, and test only against your own Twilio and AWS accounts.
 
 ## Scope
 
@@ -21,7 +23,6 @@ In scope:
 
 Out of scope:
 
-- Twilio products and services themselves. Report these through Twilio's Vulnerability Disclosure Program, linked above.
 - AWS services themselves. Report these to AWS through its [vulnerability reporting process](https://aws.amazon.com/security/vulnerability-reporting/).
 - Findings that need a deployment you configured differently from the documented defaults and that don't show a flaw in this code.
 - The fictional customers, phone numbers and account IDs used as placeholders.

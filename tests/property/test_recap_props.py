@@ -194,7 +194,10 @@ def _long_runs(text: str) -> list[str]:
     # A time kept alone; any other colon joins digits like a dash ("10:30:45", "10:30 45").
     rest = _TIME.sub("§", rest).replace(":", "-")
     found = [m.group(0) for m in _RUN.finditer(rest) if sum(c.isdigit() for c in m.group(0)) >= 4]
-    found += [text[r.start:r.end] for r in _word_runs(text)
+    # Kept dates and amounts are set aside here too, so a joiner next to one ("2026-11-08 y")
+    # doesn't read the kept date as a run of number words.
+    kept = _kept_out(text)
+    found += [kept[r.start:r.end] for r in _word_runs(kept)
               if (len(r.digits) >= 4 if r.digits is not None else r.tokens >= 4)]
     return found
 

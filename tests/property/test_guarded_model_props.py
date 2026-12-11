@@ -10,7 +10,8 @@
   any output raises ``ModelUnusable`` with ``classify``'s cause (or, for a request error, the error
   itself); an error after output is raised unchanged after the events before it. Run on asyncio and
   uvloop. Times are far from the deadline (a fast event within a quarter of it, a slow one at four
-  times it), so the property never depends on a timer's accuracy.
+  times it), and the guard reads a :class:`~tests.strands_fakes.StallClock` that only the fake's
+  gaps move, so the property depends on neither a timer's accuracy nor how busy the machine is.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from hypothesis import strategies as st
 from owlbank.failover import ModelUnusable, Outcome, classify
 from owlbank.failover.classify import INVALID_MODEL_MESSAGE, REQUEST_ERROR_PREFIX
 from tac_bridge.guarded_model import PRODUCERS_KEY, GuardedModel, is_output, reasoning_key, strip_reasoning
+from tests.strands_fakes import StallClock
 
 
 texts = st.text(max_size=20)
@@ -154,12 +156,13 @@ EVENTS: dict[str, dict[str, Any]] = {"start": MSG_START, "reasoning": REASONING,
 
 
 class Scripted:
-    def __init__(self, script: list[tuple[bool, str, int]]) -> None:
+    def __init__(self, script: list[tuple[bool, str, int]], clock: StallClock) -> None:
         self.script = script
+        self.clock = clock
 
     async def stream(self, *args: Any, **kwargs: Any) -> AsyncGenerator[dict[str, Any], None]:
         for slow, kind, err in self.script:
-            await asyncio.sleep(SLOW if slow else FAST / 4)
+            await self.clock.stall(SLOW if slow else FAST / 4)
             if kind == "error":
                 exc = ERRORS[err]()
                 raise exc
@@ -206,7 +209,9 @@ def test_a_call_with_output_is_never_reissued_and_one_without_is_once(
         loop_factory: Callable[[], asyncio.AbstractEventLoop], script: list[tuple[bool, str, int]]) -> None:
     # No event falls near the deadline: a slow gap is 4x the deadline, and fast gaps add up to at
     # most 6 x FAST/4 < DEADLINE/2.
-    model = GuardedModel(Scripted(script), entry=1, deadline_s=DEADLINE, stage="dev")  # type: ignore[arg-type]
+    clock = StallClock()
+    model = GuardedModel(Scripted(script, clock), entry=1, deadline_s=DEADLINE, stage="dev",  # type: ignore[arg-type]
+                         clock=clock)
     seen: list[Any] = []
 
     async def go() -> None:

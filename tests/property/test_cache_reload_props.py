@@ -27,12 +27,22 @@ from owlbank.policy import (
     _RESOLUTION_PROBLEMS_KEY,
     _SLOT_PROBLEMS_KEY,
     _STORE_ONLY_ATTRS,
+    _USE_PROBLEMS_KEY,
     META_PK,
     Policy,
     PolicyError,
     _is_int,
 )
-from owlbank.slot_policy import RESOLUTION_ITEM, SlotPolicyError, load_slot, load_slot_resolution
+from owlbank.slot_policy import (
+    RESOLUTION_ITEM,
+    USE_PREFIX,
+    USES_SECTION,
+    SlotPolicyError,
+    SlotSettings,
+    load_slot,
+    load_slot_resolution,
+    load_use,
+)
 from owlbank.store import MemoryStore, Store
 
 DATA = Path(__file__).resolve().parents[2] / "data"
@@ -76,6 +86,8 @@ def oracle_policy_doc(store: Store) -> dict[str, Any]:
     factors = meta.get("factors", {})
     slots, problems = _oracle_slots(store, meta.get("slots"),
                                     factors if isinstance(factors, Mapping) else {})
+    uses, use_problems = _oracle_uses(store, meta.get("uses"), slots,
+                                      factors if isinstance(factors, Mapping) else {})
     resolution, resolution_problems = load_slot_resolution(_oracle_section(store, RESOLUTION_ITEM))
     for p in resolution_problems:
         _policy_log.error("policy slot_resolution field %s is invalid (%s)", p.field, p.message,
@@ -87,6 +99,8 @@ def oracle_policy_doc(store: Store) -> dict[str, Any]:
         "factors": factors,
         "slots": slots,
         _SLOT_PROBLEMS_KEY: problems,
+        USES_SECTION: uses,
+        _USE_PROBLEMS_KEY: use_problems,
         RESOLUTION_ITEM: resolution.to_doc(),
         _RESOLUTION_PROBLEMS_KEY: resolution_problems,
         "tools": tools,
@@ -128,6 +142,34 @@ def _oracle_slots(store: Store, listed: Any, factor_defs: Mapping[str, Any]
     for p in problems:
         _policy_log.error("policy slot field %s is invalid (%s)", p.field, p.message,
                           extra={"decision": "slot_fail_closed", "field": p.field})
+    return out, problems
+
+
+def _oracle_uses(store: Store, listed: Any, slots: Mapping[str, Any], factor_defs: Mapping[str, Any]
+                 ) -> tuple[dict[str, Any], list[SlotPolicyError]]:
+    problems: list[SlotPolicyError] = []
+    if listed is None:
+        listed = []
+    if not isinstance(listed, list) or not all(isinstance(n, str) and n for n in listed):
+        problems.append(SlotPolicyError("meta.uses", "must be a list of use ids; ignored"))
+        listed = []
+    known: dict[str, SlotSettings] = {}
+    for name, doc in slots.items():
+        loaded, _ = load_slot(name, doc, factor_def=factor_defs.get(name))
+        if loaded is not None:
+            known[name] = loaded
+    out: dict[str, Any] = {}
+    for use_id in dict.fromkeys(listed):
+        item = _oracle_section(store, f"{USE_PREFIX}{use_id}")
+        if isinstance(item, Mapping) and not (isinstance(item.get("slot"), str) and item["slot"] in known):
+            continue
+        use, errors = load_use(use_id, item, slots=known)
+        problems.extend(errors)
+        if use is not None:
+            out[use_id] = use.to_doc()
+    for p in problems:
+        _policy_log.error("policy slot use field %s is invalid (%s)", p.field, p.message,
+                          extra={"decision": "slot_use_fail_closed", "field": p.field})
     return out, problems
 
 
@@ -233,15 +275,16 @@ json_values = st.recursive(
     max_leaves=10)
 
 POLICY_NAMES = sorted({*POLICY_SEED["tools"], *POLICY_SEED["escalation"]["reasons"],
-                       *POLICY_SEED.get("slots", {}), *POLICY_SEED["factors"], "x", ""})
+                       *POLICY_SEED.get("slots", {}), *POLICY_SEED["factors"],
+                       *POLICY_SEED["slotUses"], "x", ""})
 policy_names = st.one_of(st.sampled_from(POLICY_NAMES), st.text(max_size=6))
 policy_pks = st.one_of(
     st.sampled_from([META_PK, "redaction", "ani_trust", "masking", "web_offers", "model_failover", "human_leg", "memory", "end_call",
                      RESOLUTION_ITEM]),
     st.builds(lambda n: f"level#{n}", st.integers(0, 5)),
-    st.builds(lambda p, n: f"{p}#{n}", st.sampled_from(["tool", "reason", "slot"]), policy_names),
+    st.builds(lambda p, n: f"{p}#{n}", st.sampled_from(["tool", "reason", "slot", "use"]), policy_names),
 ).filter(bool)
-META_FIELDS = ["max_level", "tools", "reasons", "slots", "factors", "default_reason", "queues",
+META_FIELDS = ["max_level", "tools", "reasons", "slots", "uses", "factors", "default_reason", "queues",
                "limits", "version"]
 # Name lists for the meta fields that index other rows, as well as arbitrary JSON.
 name_lists = st.lists(policy_names, max_size=6)

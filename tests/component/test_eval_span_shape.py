@@ -44,6 +44,8 @@ from tests.strands_fakes import FakeBedrockRuntime, default_gateway, settings, t
 
 OPERATIONS = {"invoke_agent", "execute_event_loop_cycle", "chat", "execute_tool"}
 STRANDS_SCOPE = "strands.telemetry.tracer"
+#: The simulator's wait for each reply (seconds): liveness only, far above a turn's time.
+REPLY_WAIT_S = 20.0
 TXNS = {"account": "checking", "transactions": [{"date": "2026-10-09", "description": "Coffee", "amount": "-4.50"}]}
 VERIFIED = ResultEnvelope(status="verified", tool="authenticate",
                           spoken=[Spoken("stepup.success", "Thanks, you're verified.")],
@@ -73,12 +75,14 @@ def scripted_call(content: str) -> list[Any]:
     write_call_state(rig.store)
 
     async def session(*prompts: str, resume: bool = False) -> None:
+        # Each turn runs a real BedrockModel (its boto client built on the first) with tracing on: a
+        # long reply wait keeps a busy machine from failing the turn; the spans are what is checked.
         sim = rig.sim()
         await sim.connect()
         if resume:
-            await sim.wait_reply()
+            await sim.wait_reply(timeout=REPLY_WAIT_S)
         for p in prompts:
-            await sim.prompt(p)
+            await sim.prompt(p, timeout=REPLY_WAIT_S)
         await sim.hangup()
         rig.bridge.session_end(CALL_SID, "closed")
         await rig.bridge.wait_idle()

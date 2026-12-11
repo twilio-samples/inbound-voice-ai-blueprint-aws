@@ -33,7 +33,7 @@ from tac_bridge.agent_client_strands import ModelEntry, StrandsAgentClient, Stra
 from tac_bridge.bridge import BridgeConfig
 from tests.component.test_bridge_fakes import FakeBackend, Rig, make_rig, spoken, write_call_state
 from tests.logutil import lines
-from tests.strands_fakes import Call, FakeModel, text_msg, tool_msg
+from tests.strands_fakes import STALL_CLOCK, Call, FakeModel, text_msg, tool_msg
 
 IDS = ("us.anthropic.claude-haiku-5-5", "us.anthropic.claude-haiku-4-5", "us.anthropic.claude-sonnet-5-5")
 DEADLINE_S = 0.05
@@ -61,7 +61,7 @@ class StepModel(FakeModel):
         self.calls.append(Call(copy.deepcopy(list(messages)), [], None))
         step = self.steps.pop(0) if self.steps else "text"
         if step == "hang":
-            await asyncio.sleep(30)
+            await STALL_CLOCK.stall(30)
         chunks = (tool_msg(("list_recent_transactions", {"account": "checking"})) if step == "tool"
                   else text_msg(f"Answer from entry {self.index}."))
         for chunk in chunks:
@@ -80,7 +80,7 @@ def rig_for(fakes: list[StepModel]) -> Rig:
     rig.bridge._agent = StrandsAgentClient(  # noqa: SLF001 - the real client, over the fake models
         StrandsSettings(models=tuple(ModelEntry(id=m, **SHAPES[m]) for m in ids),  # type: ignore[arg-type]
                         region="us-east-1"),
-        model_factory=lambda one, _sid: by_id[one.primary.id], failover_state=state)
+        model_factory=lambda one, _sid: by_id[one.primary.id], failover_state=state, guard_clock=STALL_CLOCK)
     write_call_state(rig.store)
     return rig
 

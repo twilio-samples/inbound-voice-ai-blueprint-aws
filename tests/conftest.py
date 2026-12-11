@@ -52,6 +52,23 @@ def _record_minted_tokens():
         setattr(secrets, name, fn)
 
 
+#: Markers of the tests that call real AWS on purpose (off by default, or skipped without their
+#: setting): they keep the ambient credential chain, instance metadata included.
+_LIVE_MARKERS = ("live_eval", "prompt_suite", "human_leg_contract", "live_bedrock")
+
+
+@pytest.fixture(autouse=True)
+def _no_instance_metadata(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
+    """No offline test asks the EC2 instance metadata service for credentials. A real boto client
+    built without credentials (``BedrockModel`` in the Strands rigs, for one) walks botocore's chain
+    to IMDS, which on a machine that isn't EC2 waits out two 1 s connection timeouts inside the
+    test; under a loaded parallel run that pushes a turn past the simulator's reply deadline. Tests
+    with a live marker keep the real chain; every other test is guarded, whatever is set."""
+    if not any(request.node.get_closest_marker(m) is not None for m in _LIVE_MARKERS):
+        monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    yield
+
+
 @pytest.fixture(autouse=True)
 def _fresh_sensitive_state():
     """A fresh ``owlbank.sensitive`` process state per test: tests reuse
@@ -75,6 +92,22 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers", "protocol_fake(reason): a bridge test whose rig gets the plain scripted agent fake, "
         "for inputs the real agent client never produces")
+    config.addinivalue_line(
+        "markers", "resolver_gate: a test of seed's resolver validation gate itself, run against the "
+        "real gate rather than the stand-in every other seed test gets")
+
+
+@pytest.fixture(autouse=True)
+def _resolver_gate_stand_in(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
+    """Seed refuses the committed data at any stage but dev until a live resolver suite run confirms
+    ``data/resolver_validation.json``. Seed tests about everything else get a gate that passes; a
+    ``resolver_gate`` test gets the real one."""
+    import sys
+
+    seed = sys.modules.get("scripts.seed")
+    if seed is not None and request.node.get_closest_marker("resolver_gate") is None:
+        monkeypatch.setattr(seed, "check_resolver_gate", lambda *a, **kw: seed.ResolverGate())
+    yield
 
 
 def _rig_module(module: object) -> bool:

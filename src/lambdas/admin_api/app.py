@@ -37,6 +37,10 @@ POST    /slots/preview                   read    ``{slot_resolution?: {...}, slo
                                                  no write
 PUT     /slots/{name}                    write   ``{rev, sensitive?, keypad_only?, barge_in?,
                                                  mode?, confirm?, options?}``
+GET     /slot-uses/{id}                  read
+PUT     /slot-uses/{id}                  write   ``{rev, prompts?, resolverHint?, resolverExamples?}``;
+                                                 ``null`` removes a hint or examples override
+GET     /slot-uses/{id}/resolver-prompt  read    ``?lang=``; the assembled resolver prompt, read-only
 GET     /redaction                       read
 PUT     /redaction                       admin   ``{rev, enabled?, entity_types?, min_confidence?,
                                                  mask?, on_failure?}``
@@ -81,6 +85,7 @@ from .http import (
 from .membership import GroupCache, Membership
 from .redaction_routes import RedactionRoutes
 from .slot_routes import SlotRoutes
+from .slot_use_routes import SlotUseRoutes
 from .users import CognitoClient, UserRoutes
 
 log = logging.getLogger(__name__)
@@ -112,6 +117,9 @@ ROUTES: tuple[Route, ...] = (
     Route("PUT", "/slots/resolution", "put_resolution", "write"),
     Route("POST", "/slots/preview", "preview_slots", "read"),
     Route("PUT", "/slots/{name}", "put_slot", "write"),
+    Route("GET", "/slot-uses/{id}", "get_slot_use", "read"),
+    Route("PUT", "/slot-uses/{id}", "put_slot_use", "write"),
+    Route("GET", "/slot-uses/{id}/resolver-prompt", "get_resolver_prompt", "read"),
     Route("GET", "/redaction", "get_redaction", "read"),
     Route("PUT", "/redaction", "put_redaction", "admin"),
     Route("GET", "/users", "list_users", "users"),
@@ -147,6 +155,7 @@ class AdminApi:
         self.slots = SlotRoutes(deps.store, clock=clock, retention_days=deps.retention_days,
                                 accept_spoken_factors=deps.accept_spoken_factors,
                                 slot_mode_ceiling=deps.slot_mode_ceiling)
+        self.slot_uses = SlotUseRoutes(deps.store, self.slots, clock=clock, retention_days=deps.retention_days)
         self.redaction = RedactionRoutes(deps.store, clock=clock, retention_days=deps.retention_days)
         self.groups = GroupCache(self._fetch_membership, clock=deps.clock)
         self.users = UserRoutes(deps.cognito, deps.store, user_pool_id=deps.user_pool_id,
@@ -258,6 +267,12 @@ class AdminApi:
             return 200, self.slots.preview(json_body(event))
         if name == "put_slot":
             return 200, self.slots.put_slot(caller, params["name"], json_body(event))
+        if name == "get_slot_use":
+            return 200, self.slot_uses.get_use(params["id"])
+        if name == "put_slot_use":
+            return 200, self.slot_uses.put_use(caller, params["id"], json_body(event))
+        if name == "get_resolver_prompt":
+            return 200, self.slot_uses.resolver_prompt(params["id"], q.get("lang"))
         if name == "get_redaction":
             return 200, self.redaction.get_redaction()
         if name == "put_redaction":

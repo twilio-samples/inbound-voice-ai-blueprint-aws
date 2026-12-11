@@ -1,0 +1,684 @@
+{
+ "about": "Two unknown numbers: the no-match fallback.",
+ "format": 1,
+ "id": "keyed.two_misses",
+ "setup": {
+  "calls": false,
+  "config": {},
+  "default": null,
+  "flex": true,
+  "mode": "assisted",
+  "policy": {},
+  "resolver": []
+ },
+ "steps": [
+  {
+   "args": {
+    "ani": "+###########",
+    "trusted": true
+   },
+   "op": "incoming"
+  },
+  {
+   "args": {
+    "digit": ""
+   },
+   "op": "language"
+  },
+  {
+   "args": {
+    "digits": "##########"
+   },
+   "op": "keys"
+  },
+  {
+   "args": {
+    "digits": "##########"
+   },
+   "op": "keys"
+  }
+ ],
+ "turns": [
+  {
+   "factor_answer": [],
+   "gathers": [
+    {
+     "action": "/prod/voice/language",
+     "actionOnEmptyResult": "true",
+     "input": "dtmf",
+     "method": "POST",
+     "numDigits": "1",
+     "timeout": "3"
+    }
+   ],
+   "next": "/prod/voice/language",
+   "relay": null,
+   "routes": [
+    "/voice/incoming"
+   ],
+   "slot_resolution": [],
+   "spoken": [
+    "Welcome to OwlBank. This call may be recorded and transcribed for quality and training.",
+    "Para español, oprima dos."
+   ],
+   "status": 200,
+   "step": {
+    "args": {
+     "ani": "+###########",
+     "trusted": true
+    },
+    "op": "incoming"
+   },
+   "store": {
+    "calls": {
+     "<call>": {
+      "added": {
+       "agent_owner": null,
+       "ai_sessions": 0,
+       "ani": "+12025550199",
+       "ani_trusted": true,
+       "attempts": {},
+       "call_sid": "<call>",
+       "candidate_ids": [],
+       "escalation": null,
+       "expires_at": 1760086400,
+       "factors_verified": [],
+       "identity_source": "ani",
+       "interrupted_utterance": null,
+       "language": "en-US",
+       "last_spoken": null,
+       "level": 0,
+       "login_closed": false,
+       "otp_send": null,
+       "pending_result": null,
+       "pending_tool": null,
+       "prefetched": null,
+       "recap": null,
+       "relay_minted_at": null,
+       "sealed_sensitive": [],
+       "sealed_token": null,
+       "step_up_target": null,
+       "stir_verstat": "TN-Validation-Passed-A",
+       "verified_customer_id": null,
+       "welcome_offer": null,
+       "welcome_prepared": null,
+       "ws_nonce_hash": null
+      }
+     },
+     "<call>#session": {
+      "added": {
+       "call_sid": "<call>#session",
+       "collected": [],
+       "conversation_id": null,
+       "ended": false,
+       "ended_at": null,
+       "expires_at": 1760086400,
+       "flow": null,
+       "flow_seq": 0,
+       "keyed_tries": 0,
+       "lookup": "ok",
+       "relay_failures": 0,
+       "stepups": 0,
+       "stream_reconnects": 0,
+       "welcome_requested": false
+      }
+     }
+    },
+    "segments": {
+     "<call>|1": {
+      "added": {
+       "ani_match_counts": true,
+       "ani_present": true,
+       "ani_trusted": true,
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "seq": 1,
+       "stir_verstat": "TN-Validation-Passed-A",
+       "ts": 1760000000,
+       "type": "call_start"
+      }
+     },
+     "<call>|2": {
+      "added": {
+       "call_sid": "<call>",
+       "count": 0,
+       "expires_at": 1760086400,
+       "outcome": "no_match",
+       "seq": 2,
+       "ts": 1760000000,
+       "type": "lookup"
+      }
+     },
+     "<call>|3": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "Welcome to OwlBank. This call may be recorded and transcribed for quality and training.",
+       "seq": 3,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|4": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "Para español, oprima dos.",
+       "seq": 4,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     }
+    }
+   },
+   "turn": "keyed.two_misses#00",
+   "verbs": [
+    {
+     "Gather": [
+      "Say",
+      "Say"
+     ]
+    },
+    "Redirect"
+   ]
+  },
+  {
+   "factor_answer": [],
+   "gathers": [
+    {
+     "action": "/prod/voice/factor",
+     "actionOnEmptyResult": "true",
+     "finishOnKey": "#",
+     "input": "dtmf speech",
+     "language": "en-US",
+     "method": "POST",
+     "numDigits": "10",
+     "speechModel": "deepgram_nova-3",
+     "speechTimeout": "3",
+     "timeout": "3"
+    }
+   ],
+   "next": "/prod/voice/factor",
+   "relay": null,
+   "routes": [
+    "/voice/language"
+   ],
+   "slot_resolution": [],
+   "spoken": [
+    "What is the phone number associated with your account? You can say or enter it. If you don't have an account with us, press pound."
+   ],
+   "status": 200,
+   "step": {
+    "args": {
+     "digit": ""
+    },
+    "op": "language"
+   },
+   "store": {
+    "calls": {
+     "<call>#session": {
+      "changed": {
+       "flow": {
+        "api_calls": 0,
+        "earlier_strikes": 0,
+        "factor": "phone",
+        "kind": "login",
+        "modes": {
+         "otp": {
+          "capped": null,
+          "ceiling": "assisted",
+          "configured": "assisted",
+          "effective": "assisted",
+          "source": "default"
+         },
+         "phone": {
+          "capped": null,
+          "ceiling": "assisted",
+          "configured": "assisted",
+          "effective": "assisted",
+          "source": "default"
+         },
+         "ssn4": {
+          "capped": null,
+          "ceiling": "assisted",
+          "configured": "assisted",
+          "effective": "assisted",
+          "source": "default"
+         },
+         "zip": {
+          "capped": null,
+          "ceiling": "assisted",
+          "configured": "assisted",
+          "effective": "assisted",
+          "source": "default"
+         }
+        },
+        "pending": null,
+        "reminders": 0,
+        "repeats": 0,
+        "seq": 1,
+        "spoken": [
+         {
+          "template": "<key>",
+          "text": "What is the phone number associated with your account? You can say or enter it. If you don't have an account with us, press pound."
+         }
+        ],
+        "target_level": 1,
+        "tool": null,
+        "tries": {
+         "phone": 0
+        }
+       },
+       "flow_seq": 1
+      }
+     }
+    },
+    "segments": {
+     "<call>|5": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "outcome": "en-US",
+       "prompt_key": "<key>",
+       "seq": 5,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|6": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "What is the phone number associated with your account? You can say or enter it. If you don't have an account with us, press pound.",
+       "seq": 6,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|7": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "factor": "phone",
+       "seq": 7,
+       "ts": 1760000000,
+       "type": "factor_asked"
+      }
+     }
+    }
+   },
+   "turn": "keyed.two_misses#01",
+   "verbs": [
+    {
+     "Gather": [
+      "Say"
+     ]
+    }
+   ]
+  },
+  {
+   "factor_answer": [
+    {
+     "call_sid": "<call>",
+     "capped": null,
+     "ceiling": "assisted",
+     "configured_mode": "assisted",
+     "digit_count": 10,
+     "effective_mode": "assisted",
+     "event": "factor_answer",
+     "factor": "phone",
+     "flow": "login",
+     "input_source": "dtmf",
+     "match": "exact",
+     "mode_source": "default",
+     "model": "not_called",
+     "result_kind": "value",
+     "source": "dtmf",
+     "speech_present": false,
+     "tries": 0
+    }
+   ],
+   "gathers": [
+    {
+     "action": "/prod/voice/factor",
+     "actionOnEmptyResult": "true",
+     "finishOnKey": "#",
+     "input": "dtmf speech",
+     "language": "en-US",
+     "method": "POST",
+     "numDigits": "10",
+     "speechModel": "deepgram_nova-3",
+     "speechTimeout": "3",
+     "timeout": "3"
+    }
+   ],
+   "next": "/prod/voice/factor",
+   "relay": null,
+   "routes": [
+    "/voice/factor"
+   ],
+   "slot_resolution": [
+    {
+     "answer": "none",
+     "asked": "none",
+     "call_sid": "<call>",
+     "capped": null,
+     "ceiling": "assisted",
+     "configured_mode": "assisted",
+     "correction": false,
+     "correction_of": null,
+     "effective_mode": "assisted",
+     "expires_at": 1760086400,
+     "flow": "login",
+     "match": "exact",
+     "mode_source": "default",
+     "model": "not_called",
+     "seq": 8,
+     "slot": "phone",
+     "source": "dtmf",
+     "tries": 0,
+     "ts": 1760000000,
+     "type": "slot_resolution"
+    }
+   ],
+   "spoken": [
+    "Please say or enter the 10-digit phone number on your account. If you don't have an account with us, press pound."
+   ],
+   "status": 200,
+   "step": {
+    "args": {
+     "digits": "##########"
+    },
+    "op": "keys"
+   },
+   "store": {
+    "calls": {
+     "<call>": {
+      "changed": {
+       "ani_trusted": false,
+       "sealed_sensitive": [
+        "<sealed:phone>",
+        "<sealed:phone>"
+       ]
+      }
+     },
+     "<call>#session": {
+      "changed": {
+       "flow": {
+        "api_calls": 1,
+        "spoken": [
+         {
+          "template": "<key>",
+          "text": "What is the phone number associated with your account? You can say or enter it. If you don't have an account with us, press pound."
+         },
+         {
+          "template": "<key>",
+          "text": "Please say or enter the 10-digit phone number on your account. If you don't have an account with us, press pound."
+         }
+        ]
+       },
+       "keyed_tries": 1
+      }
+     }
+    },
+    "segments": {
+     "<call>|10": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "Please say or enter the 10-digit phone number on your account. If you don't have an account with us, press pound.",
+       "seq": 10,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|11": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "factor": "phone",
+       "seq": 11,
+       "ts": 1760000000,
+       "type": "factor_asked"
+      }
+     },
+     "<call>|8": {
+      "added": {
+       "answer": "none",
+       "asked": "none",
+       "call_sid": "<call>",
+       "capped": null,
+       "ceiling": "assisted",
+       "configured_mode": "assisted",
+       "correction": false,
+       "correction_of": null,
+       "effective_mode": "assisted",
+       "expires_at": 1760086400,
+       "flow": "login",
+       "match": "exact",
+       "mode_source": "default",
+       "model": "not_called",
+       "seq": 8,
+       "slot": "phone",
+       "source": "dtmf",
+       "tries": 0,
+       "ts": 1760000000,
+       "type": "slot_resolution"
+      }
+     },
+     "<call>|9": {
+      "added": {
+       "call_sid": "<call>",
+       "count": 0,
+       "expires_at": 1760086400,
+       "outcome": "no_match",
+       "seq": 9,
+       "ts": 1760000000,
+       "type": "keyed_lookup"
+      }
+     }
+    }
+   },
+   "turn": "keyed.two_misses#02",
+   "verbs": [
+    {
+     "Gather": [
+      "Say"
+     ]
+    }
+   ]
+  },
+  {
+   "factor_answer": [
+    {
+     "call_sid": "<call>",
+     "capped": null,
+     "ceiling": "assisted",
+     "configured_mode": "assisted",
+     "digit_count": 10,
+     "effective_mode": "assisted",
+     "event": "factor_answer",
+     "factor": "phone",
+     "flow": "login",
+     "input_source": "dtmf",
+     "match": "exact",
+     "mode_source": "default",
+     "model": "not_called",
+     "result_kind": "value",
+     "source": "dtmf",
+     "speech_present": false,
+     "tries": 0
+    }
+   ],
+   "gathers": [],
+   "next": "/prod/voice/connect-action",
+   "relay": {
+    "conversationConfiguration": "conv_configuration_dddddddddddddddddddddddddd",
+    "dtmfDetection": "false",
+    "events": "speaker-events",
+    "interruptible": "speech",
+    "language": "en-US",
+    "parameters": {
+     "callSid": "<call>"
+    },
+    "speechModel": "nova-3-general",
+    "transcriptionLanguage": "en-US",
+    "transcriptionProvider": "Deepgram",
+    "ttsProvider": "ElevenLabs",
+    "url": "/ws?n=<minted1>",
+    "voice": "UgBBYS2sOqTuMpoF3BR0-v4_turbo",
+    "welcomeGreeting": "I am the OwlBank virtual agent. How can I help you today?"
+   },
+   "routes": [
+    "/voice/factor"
+   ],
+   "slot_resolution": [
+    {
+     "answer": "none",
+     "asked": "none",
+     "call_sid": "<call>",
+     "capped": null,
+     "ceiling": "assisted",
+     "configured_mode": "assisted",
+     "correction": false,
+     "correction_of": null,
+     "effective_mode": "assisted",
+     "expires_at": 1760086400,
+     "flow": "login",
+     "match": "exact",
+     "mode_source": "default",
+     "model": "not_called",
+     "seq": 12,
+     "slot": "phone",
+     "source": "dtmf",
+     "tries": 0,
+     "ts": 1760000000,
+     "type": "slot_resolution"
+    }
+   ],
+   "spoken": [
+    "I am the OwlBank virtual agent. How can I help you today?"
+   ],
+   "status": 200,
+   "step": {
+    "args": {
+     "digits": "##########"
+    },
+    "op": "keys"
+   },
+   "store": {
+    "calls": {
+     "<call>": {
+      "changed": {
+       "last_spoken": {
+        "expires_at": 1760000600,
+        "sealed": "<sealed:sealed>"
+       },
+       "sealed_sensitive": [
+        "<sealed:phone>",
+        "<sealed:phone>",
+        "<sealed:phone>",
+        "<sealed:phone>"
+       ],
+       "ws_nonce_hash": "<minted1:hash>"
+      }
+     },
+     "<call>#session": {
+      "changed": {
+       "flow": null,
+       "keyed_tries": 2
+      }
+     }
+    },
+    "segments": {
+     "<call>|12": {
+      "added": {
+       "answer": "none",
+       "asked": "none",
+       "call_sid": "<call>",
+       "capped": null,
+       "ceiling": "assisted",
+       "configured_mode": "assisted",
+       "correction": false,
+       "correction_of": null,
+       "effective_mode": "assisted",
+       "expires_at": 1760086400,
+       "flow": "login",
+       "match": "exact",
+       "mode_source": "default",
+       "model": "not_called",
+       "seq": 12,
+       "slot": "phone",
+       "source": "dtmf",
+       "tries": 0,
+       "ts": 1760000000,
+       "type": "slot_resolution"
+      }
+     },
+     "<call>|13": {
+      "added": {
+       "call_sid": "<call>",
+       "count": 0,
+       "expires_at": 1760086400,
+       "outcome": "no_match",
+       "seq": 13,
+       "ts": 1760000000,
+       "type": "keyed_lookup"
+      }
+     },
+     "<call>|14": {
+      "added": {
+       "action": "limited_ai",
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "level": 0,
+       "outcome": "fallback_no_match",
+       "seq": 14,
+       "ts": 1760000000,
+       "type": "verification"
+      }
+     },
+     "<call>|15": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "prompt_key": "<key>",
+       "rendered_text": "I am the OwlBank virtual agent. How can I help you today?",
+       "seq": 15,
+       "ts": 1760000000,
+       "type": "prompt"
+      }
+     },
+     "<call>|16": {
+      "added": {
+       "call_sid": "<call>",
+       "expires_at": 1760086400,
+       "level": 0,
+       "outcome": "connect",
+       "seq": 16,
+       "to": "ai",
+       "ts": 1760000000,
+       "type": "handoff"
+      }
+     }
+    }
+   },
+   "turn": "keyed.two_misses#03",
+   "verbs": [
+    {
+     "Connect": [
+      {
+       "ConversationRelay": [
+        "Parameter"
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

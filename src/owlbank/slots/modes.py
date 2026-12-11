@@ -5,8 +5,9 @@
   that isn't a mode, and a missing ``default_mode``, make the slot ``deterministic`` with source
   ``invalid`` (fail closed: no model call), never an exception.
 * **Effective mode**: ``min(ceiling, configured)`` in :data:`MODES` order, and
-  ``generative`` only with ``generative_enabled`` on a non-sensitive choice slot; otherwise
-  ``assisted``. ``capped`` says why the effective mode is below the configured one.
+  ``generative`` only with ``generative_enabled`` on a non-sensitive slot whose type declares its
+  options (``SlotType.declares_options``: choice); otherwise ``assisted``. ``capped`` says why
+  the effective mode is below the configured one.
 * :func:`freeze` computes the decisions once at flow start; :func:`restrict` applies
   the running code's ceiling at each later use, so a frozen mode only gets stricter.
 
@@ -38,9 +39,11 @@ from owlbank.slot_policy import (
     ModeSource,
     ResolutionSettings,
     SlotSettings,
+    declares_options,
     is_mode,
     mode_rank,
 )
+from owlbank.slots.types.registry import REGISTRY
 
 if TYPE_CHECKING:
     from owlbank.policy import Policy
@@ -120,7 +123,8 @@ def _decide(s: SlotSettings, r: ResolutionSettings, flow: str, ceiling: Mode, *,
         effective, capped = c, "ceiling"
     if effective == "generative":
         reason: CapReason | None = None
-        if s.decl.slot_type != "choice":
+        t = REGISTRY.get(s.decl.slot_type)
+        if t is None or not declares_options(t):
             reason = "type"
         elif s.sensitive:
             reason = "sensitive"

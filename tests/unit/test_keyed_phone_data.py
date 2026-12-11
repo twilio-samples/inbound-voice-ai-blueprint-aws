@@ -72,8 +72,8 @@ def test_switch_round_trips_through_the_policy_table() -> None:
 def test_phone_slot_is_a_fixed_length_sensitive_speech_allowed_digit_slot() -> None:
     s = Policy.from_dict(SEED).slot("phone")
     assert not s.is_factor and s.flow == "login"
-    assert s.decl.slot_type == "digits" and dict(s.decl.constraints) == {"length": 10}
-    assert s.decl.prompt_key == "login.phone_number" and s.decl.label_key == "label.phone"
+    assert s.decl.slot_type == "phone" and dict(s.decl.constraints) == {"length": 10}
+    assert s.decl.label_key == "label.phone"
     assert s.decl.max_retries == 2
     assert s.sensitive is True and s.confirm == "never"
     assert s.keypad_only is False and s.barge_in is True
@@ -93,7 +93,7 @@ def test_spoken_factors_off_still_makes_a_factor_keypad_only() -> None:
 def test_seeded_meta_slots_holds_phone() -> None:
     items = {i["pk"]: i for i in Policy.to_items(SEED)}
     assert "phone" in items["meta"]["slots"]
-    assert items["slot#phone"]["slotType"] == "digits" and items["slot#phone"]["sensitive"] is True
+    assert items["slot#phone"]["slotType"] == "phone" and items["slot#phone"]["sensitive"] is True
 
 
 # --------------------------------------------------------------------------- the catalog

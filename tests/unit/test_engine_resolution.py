@@ -231,10 +231,11 @@ def test_prompt_injection_counts_only_digits_the_caller_said():
     assert (r.match, r.model) == ("none", "ungrounded")
 
 
-def test_an_amount_or_date_is_never_taken_from_the_model():
-    amount = POLICY.slot("zip").__class__(name="amount", decl=ZIP.decl.__class__("amount"),
-                                          is_factor=False, sensitive=False)
-    r = run(amount, speech="the usual", resolver=FakeResolver([ResolverOutput(kind="exact", value="25.00")]))
+@pytest.mark.parametrize(("slot_type", "value"), [("currency", "25.00"), ("number", "25")])
+def test_a_currency_or_number_value_is_never_taken_from_the_model(slot_type, value):
+    slot = POLICY.slot("zip").__class__(name="amount", decl=ZIP.decl.__class__(slot_type),
+                                        is_factor=False, sensitive=False)
+    r = run(slot, speech="the usual", resolver=FakeResolver([ResolverOutput(kind="exact", value=value)]))
     assert r.match == "none"
 
 
@@ -253,7 +254,7 @@ def test_a_value_that_grounds_is_the_answer_whatever_the_kind():
     for kind in ("intent_switch", "escalate", "repeat", "none", "decline"):
         r = run(replace(SSN4, declinable=True), speech=said, resolver=FakeResolver([ResolverOutput(kind=kind, value="1234")]))
         assert (r.match, r.value) == ("inferred", "1234"), kind
-        assert r.utterance_for_ai == "yes my last four are [ssn4], and what's my balance?"
+        assert r.utterance_for_ai == "yes my last [ssn4] are [ssn4], and what's my balance?"
 
 
 def test_a_request_with_no_value_is_an_intent_switch_unchanged():

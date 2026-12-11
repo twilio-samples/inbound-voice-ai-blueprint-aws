@@ -71,8 +71,6 @@ def non_factor_items(draw: st.DrawFn) -> dict[str, Any]:
         item["maxRetries"] = draw(st.integers(0, 5))
     if draw(st.booleans()):
         item["flow"] = draw(st.sampled_from(FLOWS))
-    if draw(st.booleans()):
-        item["promptKey"] = draw(st.sampled_from(["prompt.a", "prompt.b"]))
     return item
 
 
@@ -202,7 +200,7 @@ VALUES = ("red", "purple", "rewards", "blue_2")
 #: Small, colliding vocabulary: case, accents, punctuation, fillers and spacing all normalize away.
 PHRASES = ("red", "Red!", "RED", "rojá", "roja", "purple", "the card", "The  card.", "um card", "card",
            "morada", "rewards", "?!")
-CARD_SHAPE: dict[str, Any] = {"slotType": "choice", "promptKey": "prompt.card", "labelKey": "label.card",
+CARD_SHAPE: dict[str, Any] = {"slotType": "choice", "labelKey": "label.card",
                               "maxRetries": 2, "flow": "confirm"}
 
 
@@ -291,8 +289,7 @@ def test_phase2_parse_to_doc_round_trip(case: tuple[str, dict[str, Any], dict[st
     assert loaded == s and errors == []
 
 
-resolution_docs = st.fixed_dictionaries({}, optional={
-    "default_mode": st.sampled_from(MODES),
+resolution_docs = st.fixed_dictionaries({"default_mode": st.sampled_from(MODES)}, optional={
     "flows": st.dictionaries(st.sampled_from(FLOWS), st.builds(lambda m: {"mode": m}, st.sampled_from(MODES))),
     "generative_enabled": st.booleans(),
     "resolver_budget_ms": st.integers(*RESOLVER_BUDGET_MS_RANGE),
@@ -304,7 +301,7 @@ def test_slot_resolution_round_trip(raw: dict[str, Any]) -> None:
     r = parse_slot_resolution(raw)
     assert parse_slot_resolution(r.to_doc()) == r
     assert load_slot_resolution(r.to_doc()) == (r, [])
-    assert r.default_mode == raw.get("default_mode", "assisted")
+    assert r.default_mode == raw["default_mode"]
     assert dict(r.flows) == {f: e["mode"] for f, e in raw.get("flows", {}).items()}
 
 

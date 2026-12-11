@@ -21,9 +21,9 @@ from owlbank.slot_policy import (
     parse_slot,
     parse_slot_resolution,
 )
-from owlbank.slots.types import SlotDecl
+from owlbank.slots.types import Decl
 
-ZIP_DEF: dict[str, Any] = {"slotType": "digits", "constraints": {"length": 5}, "promptKey": "factor.zip",
+ZIP_DEF: dict[str, Any] = {"slotType": "digits", "constraints": {"length": 5},
                            "labelKey": "label.zip", "sensitive": True, "maxRetries": 2, "channel": "dtmf"}
 YES_NO: dict[str, Any] = {"slotType": "yes_no", "maxRetries": 1, "flow": "confirm"}
 FIELDS = ("sensitive", "keypad_only", "barge_in")
@@ -64,14 +64,14 @@ def test_factor_slot_takes_its_shape_from_the_factor() -> None:
     s = _factor({"sensitive": True})
     assert s.name == "zip" and s.is_factor and s.flow is None
     assert s.decl.slot_type == "digits" and dict(s.decl.constraints) == {"length": 5}
-    assert s.decl.prompt_key == "factor.zip" and s.decl.label_key == "label.zip"
+    assert s.decl.label_key == "label.zip"
     assert s.decl.max_retries == 2
 
 
 def test_non_factor_slot_carries_its_own_shape() -> None:
     s = parse_slot("yes_no", YES_NO, factor_def=None)
     assert not s.is_factor and s.flow == "confirm"
-    assert s.decl == SlotDecl(slot_type="yes_no", max_retries=1)
+    assert s.decl == Decl(slot_type="yes_no", max_retries=1)
 
 
 @pytest.mark.parametrize("raw, field", [
@@ -91,7 +91,7 @@ def test_factor_item_refuses_shape_flow_and_unknown_fields(raw: dict[str, Any], 
     ({"slotType": "yes_no", "maxRetries": -1}, "slot#yes_no.maxRetries"),
     ({"slotType": "yes_no", "maxRetries": True}, "slot#yes_no.maxRetries"),
     ({"slotType": "yes_no", "constraints": []}, "slot#yes_no.constraints"),
-    ({"slotType": "yes_no", "promptKey": 3}, "slot#yes_no.promptKey"),
+    ({"slotType": "yes_no", "labelKey": 3}, "slot#yes_no.labelKey"),
     ({"slotType": "yes_no", "flow": "lunch"}, "slot#yes_no.flow"),
 ])
 def test_non_factor_item_validation(raw: dict[str, Any], field: str) -> None:
@@ -249,7 +249,7 @@ def test_slot_policy_error_is_a_value_error() -> None:
 # --------------------------------------------------------------------------- phase 2: mode, confirm, options
 
 CARD: dict[str, Any] = {
-    "slotType": "choice", "promptKey": "prompt.card", "labelKey": "label.card", "maxRetries": 2,
+    "slotType": "choice", "labelKey": "label.card", "maxRetries": 2,
     "flow": "confirm",
     "options": [{"value": "red", "aliases": {"en-US": ["red"], "es-US": ["roja"]}},
                 {"value": "purple", "aliases": {"en-US": ["purple"], "es-US": ["morada"]}}],
@@ -447,8 +447,16 @@ def test_alias_conflicts_checks_spoken_names() -> None:
 
 
 def test_slot_resolution_defaults() -> None:
-    assert parse_slot_resolution({}) == ResolutionSettings() == ResolutionSettings(
+    assert parse_slot_resolution({"default_mode": "assisted"}) == ResolutionSettings() == ResolutionSettings(
         default_mode="assisted", flows={}, generative_enabled=False, resolver_budget_ms=2500)
+
+
+def test_slot_resolution_without_default_mode_is_refused_as_lenient_loading_fails_closed() -> None:
+    with pytest.raises(SlotPolicyError) as exc:
+        parse_slot_resolution({})
+    assert exc.value.field == "slot_resolution.default_mode"
+    r, errors = load_slot_resolution({})
+    assert r.default_mode == "deterministic" and [e.field for e in errors] == ["slot_resolution.default_mode"]
 
 
 def test_slot_resolution_valid_values() -> None:
@@ -477,7 +485,7 @@ def test_slot_resolution_valid_values() -> None:
 ])
 def test_slot_resolution_refuses_naming_the_field(raw: dict[str, Any], field: str) -> None:
     with pytest.raises(SlotPolicyError) as exc:
-        parse_slot_resolution(raw)
+        parse_slot_resolution({"default_mode": "assisted", **raw})
     assert exc.value.field == field
 
 
@@ -513,3 +521,48 @@ def test_slot_resolution_messages_say_loaded_as_only_when_lenient(body: dict, fi
     _, errors = load_slot_resolution({"default_mode": "assisted", **body})
     assert [e.field for e in errors] == [f"slot_resolution.{field}"]
     assert "loaded as" in errors[0].message
+
+
+# ------------------------------------------------------------------------ resolver hint and examples
+
+
+def test_a_hint_over_300_characters_or_with_four_digits_in_a_row_is_dropped() -> None:
+    for bad in ("x" * 301, "like 94105", "ends 0142"):
+        s, errors = load_slot("zip", {"resolverHint": {"en-US": bad}}, factor_def=ZIP_DEF)
+        assert s is not None and s.resolver_hint == {}
+        assert [e.field for e in errors] == ["slot#zip.resolverHint.en-US"]
+        assert bad not in str(errors[0])
+    s, errors = load_slot("zip", {"resolverHint": {"en-US": "x" * 300}}, factor_def=ZIP_DEF)
+    assert s is not None and s.resolver_hint == {"en-US": "x" * 300} and not errors
+    with pytest.raises(SlotPolicyError, match="resolverHint"):
+        parse_slot("zip", {"resolverHint": {"en-US": "code 9410"}}, factor_def=ZIP_DEF)
+
+
+def test_an_example_its_reply_does_not_ground_is_dropped_and_a_grounded_one_kept() -> None:
+    examples = {"en-US": [{"said": "nine four one oh five", "answer": "94105"},
+                          {"said": "nine four one oh five", "answer": "94106"},
+                          {"said": "I don't know it", "answer": "none"},
+                          {"said": "nine four", "answer": "94"}]}
+    s, errors = load_slot("zip", {"resolverExamples": examples}, factor_def=ZIP_DEF)
+    assert s is not None
+    assert [(e.said, e.answer) for e in s.resolver_examples["en-US"]] == [
+        ("nine four one oh five", "94105"), ("I don't know it", "none")]
+    assert sorted(e.field for e in errors) == ["slot#zip.resolverExamples.en-US[1]",
+                                               "slot#zip.resolverExamples.en-US[3]"]
+    assert s.to_doc()["resolverExamples"]["en-US"][0] == {"said": "nine four one oh five", "answer": "94105"}
+
+
+def test_an_example_with_a_real_looking_long_number_is_dropped() -> None:
+    examples = {"en-US": [{"said": "four one five, eight six seven, one two three four", "answer": "none"}]}
+    s, errors = load_slot("zip", {"resolverExamples": examples}, factor_def=ZIP_DEF)
+    assert s is not None and s.resolver_examples == {} and errors
+
+
+def test_resolver_type_examples_defaults_true_and_a_non_boolean_loads_true() -> None:
+    s, errors = load_slot("zip", {}, factor_def=ZIP_DEF)
+    assert s is not None and s.resolver_type_examples is True and not errors
+    s, errors = load_slot("zip", {"resolverTypeExamples": False}, factor_def=ZIP_DEF)
+    assert s is not None and s.resolver_type_examples is False and s.to_doc()["resolverTypeExamples"] is False
+    s, errors = load_slot("zip", {"resolverTypeExamples": "no"}, factor_def=ZIP_DEF)
+    assert s is not None and s.resolver_type_examples is True
+    assert [e.field for e in errors] == ["slot#zip.resolverTypeExamples"]

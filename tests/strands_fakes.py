@@ -8,6 +8,9 @@
   ``ClientError``.
 * Fake Gateway tools (plain Strands tools named like the Gateway's, ``level0___faq_lookup``) and a
   provider that can list unapproved extras or fail.
+* :class:`StallClock`: a clock for the guarded models' first-token deadline that moves only when a
+  fake model stalls, so a fake meant to answer never misses the deadline however busy the machine
+  is, and a fake meant to stall misses it at the guard's first wake-up.
 * :class:`FakeMemoryData`: an in-memory AgentCore Memory data plane (the ``bedrock-agentcore`` boto3
   client: ``create_event``, ``list_events``, ``get_event``, ``delete_event``) with the service's
   ordering (newest first), metadata filters and pagination, so the session manager runs unchanged
@@ -45,6 +48,35 @@ from tac_bridge.agent_client_strands import (
 Chunk = dict[str, Any]
 
 _ids = itertools.count(1)
+
+
+class StallClock:
+    """A monotonic clock (seconds) that moves only by :meth:`stall`.
+
+    Pass it as the guarded models' clock (``GuardedModel(clock=...)``, ``StrandsAgentClient(
+    guard_clock=...)``). A first-token deadline is then a question of what the fake does, not of
+    scheduling: time spent answering never counts, and a stall puts the clock past any deadline
+    shorter than it before the call really waits. The clock only moves forward, so tests share
+    :data:`STALL_CLOCK`.
+    """
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+    async def stall(self, seconds: float) -> None:
+        """Send nothing for ``seconds``: the clock moves on at once, then the call waits that long
+        for real (the guard cancels it at its next wake-up once a deadline has passed)."""
+        self.advance(seconds)
+        await asyncio.sleep(seconds)
+
+
+STALL_CLOCK = StallClock()
 
 
 def new_id() -> str:

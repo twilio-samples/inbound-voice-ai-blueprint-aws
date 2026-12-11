@@ -1,3 +1,5 @@
+# Copyright 2026 Twilio Inc.
+# SPDX-License-Identifier: MIT
 """The bridge container's entry point: uvicorn, with TLS on the container port on Fargate.
 
 * **Fargate** (``OWLBANK_HOSTING`` absent, empty or ``fargate``): the server speaks TLS on its port,

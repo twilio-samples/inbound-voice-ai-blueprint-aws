@@ -22,6 +22,7 @@ dev = [
     "bandit>=1.9.4",
     "pip-audit>=2.10.1",
     "jsonschema>=4.26.0",
+    "pytest-xdist>=3.8.0",
 ]
 bridge = [
     "twilio-agent-connect[server]==2.5.0",
@@ -57,11 +58,13 @@ packages = ["src/owlbank"]
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers -m 'not live_eval and not prompt_suite and not human_leg_contract'"
+addopts = "-ra --strict-markers -m 'not live_eval and not prompt_suite and not human_leg_contract and not resolver_suite'"
 markers = [
     "live_eval: live AgentCore Evaluations against a sandbox account (on demand: pytest -m live_eval)",
     "prompt_suite: the per-model prompt suite against Bedrock (on demand: pytest -m prompt_suite)",
+    "resolver_suite: the live resolver suite, every shared resolver case against Bedrock (on demand: OWLBANK_RESOLVER_SUITE_CONFIRM=1 pytest -m resolver_suite)",
     "human_leg_contract: contract test of the Orchestrator API used when a call is transferred to a person (on demand: pytest -m human_leg_contract; makes no call, creates and closes one test conversation)",
+    "live_bedrock: an opt-in live Bedrock check, skipped unless OWLBANK_LIVE_BEDROCK names an AWS profile",
 ]
 
 [tool.ruff]
@@ -75,8 +78,8 @@ select = ["E", "F", "I", "B", "S", "SIM", "UP", "RET", "RSE", "PIE", "C4"]
 ignore = ["E501"]  # line length is advisory; the formatter isn't enforced
 
 [tool.ruff.lint.per-file-ignores]
-# Tests (root and infra): each ignore below is noise for test code only; nothing is ignored wholesale in src/ or scripts/.
-"{tests,infra/tests}/**" = [
+# Tests (root, infra and the demo tooling): each ignore below is noise for test code only; nothing is ignored wholesale in src/ or scripts/.
+"{tests,infra/tests,*/tests}/**" = [
     "S101",  # pytest relies on plain assert statements
     "S105",  # fake secrets / tokens as fixtures
     "S106",  # fake secrets passed as keyword arguments to fixtures
@@ -86,6 +89,12 @@ ignore = ["E501"]  # line length is advisory; the formatter isn't enforced
     "B007",  # unused loop variables when unpacking (stack, lid, ...) tuples, kept for readability
     "B011",  # assert False in tests is intentional
     "I001",  # import order is not enforced in tests (several files import after importorskip/sys.path setup)
+]
+"*/tests/**" = [
+    "B008",   # random draw bound as a lambda default so each mutation keeps its own step
+    "B905",   # zip over a list and its own tail (pairwise) or two equal-length lists
+    "UP031",  # percent formats build JavaScript and viewport strings
+    "RET504", # a named local before the return keeps the browser check readable
 ]
 "scripts/**" = ["S603", "S607"]  # argv-list subprocess calls to the Twilio CLI and npm in deploy_flex_plugin.py (no shell, fixed argv)
 

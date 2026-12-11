@@ -258,11 +258,6 @@ def _read_basic(arn: str, sm: Any) -> dict[str, Any]:
     return dict(cast(Mapping[str, Any], value))
 
 
-def current_basic_user(arn: str, sm: Any) -> str:
-    """The ``user`` of the current ``basic_auth`` value (failures as :func:`_read_basic`)."""
-    return cast(str, _read_basic(arn, sm)["user"])
-
-
 def deadline_text(epoch_s: int) -> str:
     """An epoch second as a human time, in UTC."""
     return datetime.fromtimestamp(epoch_s, UTC).strftime("%Y-%m-%d %H:%M:%S UTC")

@@ -454,10 +454,11 @@ def test_a_re_collected_slot_keeps_its_first_at_api_call() -> None:
     first = _row(h, call, "zip")["at_api_call"]
     _api_call(h, call)
     sess = h.session(call)
-    slotflow.collect(sess, "zip", "digits", verified=False)
+    slotflow.record_collected(sess, "zip", "digits", verified=False)
     (row,) = [r for r in sess.collected if r["name"] == "zip"]
     assert row["at_api_call"] == first and (sess.flow or {})["api_calls"] == first + 1
-    assert not slotflow.fresh(sess, "zip")
+    assert not any(r.name == "zip" and r.fresh(slotflow.api_calls(sess.flow))
+                   for r in h.app.slots.refs(sess))
 
 
 def test_every_backend_call_in_a_call_goes_through_the_helper() -> None:

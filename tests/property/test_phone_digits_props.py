@@ -21,7 +21,7 @@ from hypothesis import strategies as st
 from owlbank.policy import Policy
 from owlbank.slots.normalize import normalize, spoken_digits
 from owlbank.slots.engine import make_context, resolve
-from owlbank.slots.validators import _is_number_token
+from owlbank.slots.normalize import is_number_token
 
 POLICY = Policy.from_dict(json.loads(
     (Path(__file__).resolve().parents[2] / "data" / "policy.json").read_text()))
@@ -164,11 +164,11 @@ def _runs(norm: str) -> list[list[str]]:
     runs: list[list[str]] = []
     i = 0
     while i < len(toks):
-        if not _is_number_token(toks[i], "en-US"):
+        if not is_number_token(toks[i], "en-US"):
             i += 1
             continue
         j = i
-        while j < len(toks) and _is_number_token(toks[j], "en-US"):
+        while j < len(toks) and is_number_token(toks[j], "en-US"):
             j += 1
         runs.append(toks[i:j])
         i = j
