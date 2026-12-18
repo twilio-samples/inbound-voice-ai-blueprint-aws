@@ -214,7 +214,7 @@ def test_step_up_then_payment(world: World) -> None:
     assert env["status"] == "completed" and env["tool"] == "make_payment"
     assert env["data"]["confirmation"] == CONFIRMATION and env["data"]["executed"] is True
     assert [s["template"] for s in env["spoken"]] == [
-        "stepup.intro", "factor.ssn4", "factor.ack", "factor.otp", "stepup.success",
+        "stepup.intro", "stepup.ssn4", "factor.ack", "stepup.otp", "stepup.success",
         "confirm.make_payment", "confirm.make_payment.done", "common.anything_else"]
     results = [r.content for c in world.agent.calls for r in c["tool_results"]]
     assert AUTH_LEVEL_INSUFFICIENT not in json.dumps(results)  # never refused to the model

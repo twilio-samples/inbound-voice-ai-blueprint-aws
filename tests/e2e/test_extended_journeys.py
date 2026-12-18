@@ -139,7 +139,7 @@ def test_intent_switch_at_the_zip_prompt(make_world) -> None:
     assert world.state(sid).interrupted_utterance is None
     env = world.envelope(sid)
     assert env.tool == "get_balance" and env.next == "await_caller"
-    assert [s.template for s in env.spoken][:3] == ["stepup.intro", "factor.zip", "stepup.success"]
+    assert [s.template for s in env.spoken][:3] == ["stepup.intro", "stepup.zip", "stepup.success"]
     assert world.state(sid).pending_tool.tool_use_id == "tu_bal1"  # the model's original call
 
 

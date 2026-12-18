@@ -3,8 +3,8 @@
 For any sensitive slot of any type, any utterance and any ``FakeResolver`` output (over arbitrary resolver outputs in place of the classifier's),
 ``utterance_for_ai`` has no exact-value match, and outside the ``[<slot name>]`` tokens no number
 run of 2 or more digits (or tokens, or that can't be read) and no run that supplied a value digit.
-For a non-sensitive slot it equals the speech. Also: the located parse reports the value
-``parse_speech`` gives, at offsets that hold the words it read.
+For a non-sensitive slot it equals the speech. Also: a type's speech parse gives a valid value and
+reports the number runs or the span it read it from, at offsets that hold those words.
 """
 
 from __future__ import annotations
@@ -23,16 +23,16 @@ from owlbank.slot_policy import SlotSettings
 from owlbank.slots import (
     FakeResolver,
     ResolverOutput,
-    SlotDecl,
+    Decl,
     commands_from_catalog,
     normalize,
     normalize_located,
     number_runs,
-    parse_speech,
-    parse_speech_located,
     make_context,
     resolve,
 )
+from owlbank.slots.types.base import TypeCtx
+from owlbank.slots.types.registry import REGISTRY
 
 DATA = Path(__file__).resolve().parents[2] / "data"
 SEED = Policy.from_dict(json.loads((DATA / "policy.json").read_text()))
@@ -55,13 +55,13 @@ def _sensitive(s: SlotSettings) -> SlotSettings:
 
 #: Every seed slot made sensitive, and one sensitive slot of each other type.
 SENSITIVE = [_sensitive(SEED.slot(n)) for n in SEED.slots()] + [
-    SlotSettings(name="pin", decl=SlotDecl("digits", {"minLength": 4, "maxLength": 6}), is_factor=False,
+    SlotSettings(name="pin", decl=Decl("digits", {"minLength": 4, "maxLength": 6}), is_factor=False,
                  sensitive=True),
-    SlotSettings(name="account", decl=SlotDecl("choice", {"options": OPTIONS}), is_factor=False,
+    SlotSettings(name="account", decl=Decl("choice", {"options": OPTIONS}), is_factor=False,
                  sensitive=True),
-    SlotSettings(name="amount", decl=SlotDecl("amount", {"min": "1", "max": "5000"}), is_factor=False,
+    SlotSettings(name="amount", decl=Decl("currency", {"min": "1", "max": "5000"}), is_factor=False,
                  sensitive=True),
-    SlotSettings(name="when", decl=SlotDecl("date", {"min": "2026-10-01", "max": "2027-01-31"}),
+    SlotSettings(name="when", decl=Decl("date", {"min": "2026-10-01", "max": "2027-01-31"}),
                  is_factor=False, sensitive=True),
 ]
 DIGIT_WORDS = {"en": ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"],
@@ -212,16 +212,20 @@ def test_located_tokens_are_normalize_tokens(text, lang):
 
 @PROPS
 @given(data=st.data(), slot=st.sampled_from(SENSITIVE), lang=st.sampled_from(LANGS))
-def test_located_parse_reports_parse_speech_value_and_real_offsets(data, slot, lang):
+def test_a_speech_parse_gives_a_valid_value_and_real_offsets(data, slot, lang):
     speech, _, _ = data.draw(utterance(slot, False))
     labels = {k: v for k, v in TEXTS[lang].items() if k.startswith(("label.", "account."))}
-    got = parse_speech_located(slot.decl, speech, lang, labels=labels, today=TODAY)
-    assert got.value == parse_speech(slot.decl, normalize(speech, lang), lang, labels=labels, today=TODAY)
+    t = REGISTRY[slot.decl.slot_type]
+    ctx = TypeCtx(lang=lang, today=TODAY, labels=labels, label=labels.get(slot.decl.label_key or ""))
+    got = t.parse_speech(speech, slot.decl, ctx)
+    if got is None:
+        return
+    assert t.validate(got.value, slot.decl, ctx)
     nfc = unicodedata.normalize("NFC", speech)
     if got.value_runs:
         runs = number_runs(nfc, ("en", "es"))
         assert all(0 <= i < len(runs) for i in got.value_runs)
-        assert slot.decl.slot_type == "digits"
+        assert slot.decl.slot_type in ("digits", "phone")
         # A run mixing languages ("four 0 0 0 cero") can read as no digits over en+es together
         # even though the parse read the value from it; the placeholder cuts such a run anyway
         # (rule 1, fail closed). Every readable picked run must account for the value's digits.

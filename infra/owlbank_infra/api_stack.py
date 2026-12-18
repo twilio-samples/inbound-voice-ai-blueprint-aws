@@ -25,6 +25,9 @@
   stays on: it is the only HTTPS name. Compensating controls: the regional WAF, stage
   throttling, HTTP Basic and the Twilio signature check in the handler. Twilio's webhook
   URLs then carry the stage: ``https://<id>.execute-api.<region>.amazonaws.com/v1/voice/...``.
+* The account's API Gateway CloudWatch logging role (``AWS::ApiGateway::Account`` and its role) is
+  created only when :func:`~owlbank_infra.apigw_account.manage_account_role` decides so, and is
+  retained when the stack is deleted or stops managing it.
 """
 
 from __future__ import annotations
@@ -41,6 +44,7 @@ from aws_cdk import aws_sns as sns
 from aws_cdk import aws_wafv2 as waf
 from constructs import Construct
 
+from .apigw_account import manage_account_role
 from .config import InfraConfig
 from .nag import ack
 from .observability import Alarms, log_group, waf_logging
@@ -158,14 +162,21 @@ class ApiStack(Stack):
                                                  ("frontdoor", "context_api", "flex_authorizer"))
 
         access_logs = log_group(self, "AccessLogs", cfg=cfg, key=key, name="/owlbank/apigw/access-logs")
+        # The CloudWatch logging role is an account-wide singleton: every REST API in the account and
+        # Region writes its logs through it. So the stack manages it only when preflight or the flag
+        # says the account has no role or has OwlBank's own, and never deletes it: deleting it, or
+        # dropping it from the template under a Delete policy, would cut off every other API's logs.
+        # Not managed, the stage uses whatever role the account setting already names.
+        # aws-cdk-lib rejects a removal policy without the role, hence None then.
+        manage_role = manage_account_role(self, cfg)
         self.api = apigw.RestApi(
             self, "Api",
             rest_api_name="owlbank-voice",
             description="OwlBank Twilio webhooks and Flex Context API",
             endpoint_types=[apigw.EndpointType.REGIONAL],
             disable_execute_api_endpoint=cfg.custom_domain_mode,  # on in the CloudFront mode
-            cloud_watch_role=True,
-            cloud_watch_role_removal_policy=RemovalPolicy.DESTROY,
+            cloud_watch_role=manage_role,
+            cloud_watch_role_removal_policy=RemovalPolicy.RETAIN if manage_role else None,
             deploy_options=voice_stage_options(access_logs),
         )
         validator = self.api.add_request_validator(
@@ -208,10 +219,11 @@ class ApiStack(Stack):
         for rtype in (apigw.ResponseType.UNAUTHORIZED, apigw.ResponseType.ACCESS_DENIED):
             self.api.add_gateway_response(f"Gw{rtype.response_type}", type=rtype, response_headers=cors)
 
-        # Account-level role that lets API Gateway write execution logs.
-        ack(self.api, "AwsSolutions-IAM4[Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AmazonAPIGatewayPushToCloudWatchLogs]",
-            "This is the AWS-documented managed policy for API Gateway's account-level "
-            "CloudWatch role; it grants only log-writing actions.")
+        if manage_role:
+            # The account-level role that lets API Gateway write execution logs.
+            ack(self.api, "AwsSolutions-IAM4[Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AmazonAPIGatewayPushToCloudWatchLogs]",
+                "This is the AWS-documented managed policy for API Gateway's account-level "
+                "CloudWatch role; it grants only log-writing actions.")
 
         if cfg.domain_name:
             cert = acm.Certificate.from_certificate_arn(self, "Cert", cfg.effective_certificate_arn())

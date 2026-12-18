@@ -195,6 +195,7 @@ class PromptCatalog:
         self._clock = clock
         self._lock = threading.Lock()
         self._data = _parse(loader())
+        self._generation = 0
         self._loaded_at = clock()
 
     @classmethod
@@ -238,6 +239,7 @@ class PromptCatalog:
             if self._clock() - self._loaded_at >= self._ttl:
                 try:
                     self._data = _parse(self._loader())
+                    self._generation += 1
                 except Exception as exc:
                     log_caught(log, "catalog refresh failed; keeping the last good catalog", exc,
                                level=logging.ERROR, operation="refresh_catalog", decision="keep_last_good")
@@ -248,6 +250,14 @@ class PromptCatalog:
         data = _parse(self._loader())
         with self._lock:
             self._data, self._loaded_at = data, self._clock()
+            self._generation += 1
+
+    @property
+    def generation(self) -> int:
+        """A number that changes whenever the served entries are reloaded (a TTL refresh or
+        :meth:`refresh`), so a value derived from them can be cached until it changes."""
+        self._current()
+        return self._generation
 
     # -- reads
 

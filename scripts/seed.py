@@ -57,6 +57,10 @@ Rules:
   ``meta`` (its ``slots`` list included) is always the seed file's. ``--overwrite-slots`` writes
   the seed file's slot items instead, logged at WARNING (``script_step``, ``outcome=overwrite``).
   Until a factor has its item, the policy loader treats it as sensitive.
+  The one exception is a slot's resolver texts (``resolverHint``, ``resolverExamples``,
+  ``resolverTypeExamples``): ``resolver_validation.json`` hashes them from ``policy.json``, so every
+  seed writes them from the file over any live value, removes one the file lacks and prints each
+  one it replaced. The ``use#<id>`` items (``slotUses``) are written from the file as they are.
   The ``slot_resolution`` item is merged the same way, so a phase 1
   table gains ``slot_resolution``, ``slot#card`` and the new slot fields (``mode``, ``confirm``,
   ``options``) without losing a tuned value.
@@ -101,6 +105,17 @@ Rules:
   prompt for any model is only written to be used). ``--allow-unvalidated-prompt`` seeds them anyway,
   only with ``--stage dev`` (refused at any other stage); the plan then lists each unvalidated text
   and the run logs them at WARNING.
+* **Resolver texts are checked and validated**. Every ``resolver.examples.<type>`` text must be a
+  list of examples its type accepts and grounds (:mod:`owlbank.slots.resolver_texts`); else the
+  seed refuses (exit 2) naming each key, index and language, with no override. The language notes
+  (``resolver.language_notes``), the type examples and every slot's ``resolverHint``,
+  ``resolverExamples`` and ``resolverTypeExamples`` must match ``resolver_validation.json`` (next
+  to the catalog), which a passing full ``scripts/resolver_suite.py`` run writes; else the seed
+  refuses and names each stale part. The record must also be confirmed, by a passing full run on
+  the current system text, tool spec and texts, for every mode the seeded policy can send to the
+  model (``assisted``, and ``generative`` when ``generative_enabled``); else the seed refuses and
+  names each unconfirmed mode. ``--allow-unvalidated-prompt`` seeds either anyway, at stage dev
+  only, and the plan reports what it let through as a WARNING.
 * **Agent texts keep the placeholder allow-list**. Before
   that gate, every published ``agent.*`` text is checked against
   ``owlbank.agent_prompt.placeholder_problems`` and both caller-context frames must be published in
@@ -125,6 +140,7 @@ import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -143,11 +159,15 @@ from owlbank.prompt_validation import Suite, ValidationFile, load_records, load_
 from owlbank.slot_policy import (
     RESOLUTION_ITEM,
     SlotPolicyError,
+    UseCatalog,
     alias_conflicts,
+    check_uses,
     load_slot,
     load_slot_resolution,
     parse_slot,
 )
+from owlbank.slots import resolver_validation
+from owlbank.slots.resolver_texts import catalog_texts, choice_option_values
 from owlbank.store import ConditionFailed, DynamoStore, Store
 from scripts._common import (
     DATA_DIR,
@@ -363,6 +383,7 @@ def build_plan(
     plan.policy = Policy.to_items(policy_doc)
     plan.catalog = PromptCatalog.to_items(catalog_doc)
     check_options(policy_doc, catalog_doc)
+    check_slot_uses(policy_doc, catalog_doc)
     check_offers(policy_doc, catalog_doc)
     check_briefing_labels(policy_doc, catalog_doc)
     for label, phone, fixture_ids in real:
@@ -435,6 +456,24 @@ def check_options(policy_doc: Mapping[str, Any], catalog_doc: Mapping[str, Any])
     if conflicts:
         raise ScriptError("policy.json: a spoken name or alias belongs to two options: "
                           + "; ".join(conflicts))
+
+
+def check_slot_uses(policy_doc: Mapping[str, Any], catalog_doc: Mapping[str, Any]) -> None:
+    """The seed-time cross-check of ``slotUses`` against the slots, the tools, the levels and the
+    catalog (:func:`owlbank.slot_policy.check_uses`): a key shared by two uses, a key missing in
+    a catalog language, a template value the slot's type doesn't provide, a level factor with no
+    use. Raises :class:`ScriptError` naming each problem (an item and field, never a text)."""
+    policy = Policy.from_dict(policy_doc)
+    texts = {(str(e.get("key")), str(e.get("lang"))): str(e.get("text"))
+             for e in catalog_doc.get("entries", []) if isinstance(e, Mapping)
+             and e.get("status", "published") == "published" and isinstance(e.get("text"), str)}
+    levels = policy_doc.get("levels") or {}
+    issues = check_uses(policy_doc.get("slotUses"), slots={n: policy.slot(n) for n in policy.slots()},
+                        tools=policy.tools, factors=policy_doc.get("factors") or {}, levels=levels,
+                        catalog=UseCatalog(langs=tuple(str(lang) for lang in (catalog_doc.get("languages") or {})),
+                                           templates=texts))
+    if issues:
+        raise ScriptError("policy.json: " + "; ".join(f"{i.field}: {i.message}" for i in issues))
 
 
 OFFER_PREFIX = "offer."
@@ -668,12 +707,16 @@ class SlotsMerge:
     new: list[str] = field(default_factory=list)
     #: Kept live values that fail validation (field and reason, never a value).
     invalid: list[str] = field(default_factory=list)
+    #: ``(field, live, seed file)`` for every live resolver text (:data:`SEEDED_RESOLVER_FIELDS`)
+    #: that differs from the seed file: always replaced, with or without ``--overwrite-slots``.
+    replaced: list[tuple[str, Any, Any]] = field(default_factory=list)
     overwrite: bool = False
 
 
-def slot_keys(policy_items: Sequence[Mapping[str, Any]]) -> list[str]:
-    """The seeded ``slot#<name>`` keys whose live fields a seed run reads first."""
-    return [str(i["pk"]) for i in policy_items if str(i["pk"]).startswith(SLOT_PREFIX)]
+#: The slot fields the resolver validation record hashes from ``policy.json``. A seed writes them
+#: from the file over any live value (a field the file lacks is removed), so what the gate hashes
+#: is what a seeded table serves; the rest of a slot item keeps its tuned values.
+SEEDED_RESOLVER_FIELDS: tuple[str, ...] = resolver_validation.SLOT_FIELDS
 
 
 def slot_merge_keys(policy_items: Sequence[Mapping[str, Any]]) -> list[str]:
@@ -735,13 +778,23 @@ def merge_slots(policy_items: Sequence[Mapping[str, Any]],
             continue
         current = _storable(dict(current))
         seed_body, live_body = _body(item), _body(current)
+        resolver_texts = pk != RESOLUTION_ITEM
         for f in sorted({*seed_body, *live_body}):
             lv, sv = live_body.get(f, NOT_SET), seed_body.get(f, NOT_SET)
             if f not in live_body:
                 out.added.append((f"{where}.{f}", sv))
             elif lv != sv:
-                out.differences.append((f"{where}.{f}", lv, sv))
+                if resolver_texts and f in SEEDED_RESOLVER_FIELDS:
+                    out.replaced.append((f"{where}.{f}", lv, sv))
+                else:
+                    out.differences.append((f"{where}.{f}", lv, sv))
         kept = {**seed_body, **live_body}
+        if resolver_texts:
+            for f in SEEDED_RESOLVER_FIELDS:
+                if f in seed_body:
+                    kept[f] = seed_body[f]
+                else:
+                    kept.pop(f, None)
         if pk == RESOLUTION_ITEM:
             _, problems = load_slot_resolution(kept)
         else:
@@ -763,10 +816,15 @@ def render_slots_report(merge: SlotsMerge) -> str:
         lines.append(f"== slot settings that differ from policy.json: {len(merge.differences)}, {what}")
         lines.append("   field | live | seed file")
         lines.extend(f"   {f} | {_show(lv)} | {_show(sv)}" for f, lv, sv in merge.differences)
-    elif not merge.added and not merge.new:
+    elif not merge.added and not merge.new and not merge.replaced:
         lines.append("== slot settings: the table matches policy.json")
     else:
         lines.append("== slot settings: no live value differs from policy.json")
+    if merge.replaced:
+        lines.append(f"== resolver texts replaced with policy.json's (the validation record hashes the "
+                     f"file, so a seed always writes it): {len(merge.replaced)}")
+        lines.append("   field | live | seed file")
+        lines.extend(f"   {f} | {_show(lv)} | {_show(sv)}" for f, lv, sv in merge.replaced)
     if merge.added:
         lines.append(f"== slot settings missing from the table, written from policy.json: {len(merge.added)}")
         lines.extend(f"   {f} | {_show(sv)}" for f, sv in merge.added)
@@ -1116,6 +1174,80 @@ def check_prompt_gate(catalog_doc: Mapping[str, Any], records: ValidationFile, s
     return PromptGate(unvalidated=unvalidated)
 
 
+RESOLVER_VALIDATION_FILE = "resolver_validation.json"
+
+
+@dataclass
+class ResolverGate:
+    """What ``--allow-unvalidated-prompt`` let through at stage dev: ``unvalidated``, the seeded
+    resolver parts (dotted names) that don't match the validation record; ``unconfirmed``, the
+    modes the seeded policy can use that no passing run has confirmed on the current parts."""
+
+    unvalidated: list[str] = field(default_factory=list)
+    unconfirmed: list[str] = field(default_factory=list)
+
+
+def check_resolver_texts(catalog_doc: Mapping[str, Any], policy_doc: Mapping[str, Any]) -> None:
+    """Refuse (``ScriptError``) a catalog whose resolver examples break their type's checks, in any
+    catalog language, a choice example's answer checked against the policy's choice options. No
+    flag overrides it: an example the code would refuse teaches nothing."""
+    catalog = PromptCatalog.from_dict(catalog_doc)
+    policy = Policy.from_dict(policy_doc)
+    options = choice_option_values(policy.slot(n) for n in policy.slots())
+    problems = [p for lang in catalog.languages
+                for p in catalog_texts(catalog, lang, today=date.today(), choice_options=options)[1]]
+    if problems:
+        raise ScriptError("prompt_catalog.json: resolver example(s) its slot type refuses: "
+                          + "; ".join(problems))
+
+
+def check_resolver_gate(catalog_doc: Mapping[str, Any], policy_doc: Mapping[str, Any], data_dir: Path, *,
+                        stage: str, allow_unvalidated: bool) -> ResolverGate:
+    """Refuse (``ScriptError``) a seed of resolver notes, examples or hints that
+    ``resolver_validation.json`` doesn't cover, or of a policy whose modes the record doesn't
+    confirm, unless ``allow_unvalidated`` at stage dev."""
+    allowed = allow_unvalidated and stage in UNVALIDATED_PROMPT_STAGES
+    path = data_dir / RESOLVER_VALIDATION_FILE
+    parts = resolver_validation.contract_parts(catalog_doc, policy_doc)
+    try:
+        record = resolver_validation.load(path) if path.exists() else {}
+    except (OSError, ValueError) as exc:
+        raise ScriptError(f"can't read {RESOLVER_VALIDATION_FILE}: {type(exc).__name__}") from None
+    st = resolver_validation.status(record, parts)
+    stale = list(st.stale_in(resolver_validation.SEEDED_GROUPS))
+    if stale and not allowed:
+        raise ScriptError(
+            f"resolver text(s) that data/{RESOLVER_VALIDATION_FILE} doesn't cover: " + ", ".join(stale)
+            + ". Run scripts/resolver_suite.py (a full passing run rewrites the record) and commit it; "
+            "in dev only, --allow-unvalidated-prompt seeds them anyway")
+    unconfirmed = [m for m in resolver_validation.required_modes(policy_doc) if m not in st.confirmed_modes]
+    if unconfirmed and not allowed:
+        raise ScriptError(
+            f"data/{RESOLVER_VALIDATION_FILE} isn't confirmed for the current resolver contract in mode(s) "
+            + ", ".join(unconfirmed) + ". Run scripts/resolver_suite.py in each (a full passing run "
+            "confirms the modes it sends) and commit the record; in dev only, --allow-unvalidated-prompt "
+            "seeds anyway")
+    return ResolverGate(unvalidated=stale, unconfirmed=unconfirmed)
+
+
+def render_resolver_report(gate: ResolverGate) -> str:
+    lines = []
+    if gate.unvalidated:
+        lines.append(f"WARNING: resolver texts seeded WITHOUT a current validation record "
+                     f"(--allow-unvalidated-prompt, dev only): {len(gate.unvalidated)}\n   "
+                     + ", ".join(gate.unvalidated))
+    else:
+        lines.append(f"== resolver texts: the notes, examples and hints match {RESOLVER_VALIDATION_FILE}")
+    if gate.unconfirmed:
+        lines.append(f"WARNING: resolver seeded WITHOUT a passing scripts/resolver_suite.py run confirming "
+                     f"{RESOLVER_VALIDATION_FILE} (--allow-unvalidated-prompt, dev only) in mode(s): "
+                     + ", ".join(gate.unconfirmed))
+    else:
+        lines.append(f"== resolver contract: {RESOLVER_VALIDATION_FILE} is confirmed for every mode the "
+                     "policy can use")
+    return "\n".join(lines)
+
+
 def render_prompt_report(gate: PromptGate) -> str:
     if not gate.unvalidated:
         return "== agent prompts: every agent.system.* text has a current validation record"
@@ -1358,7 +1490,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "table (by default a seed keeps every live field and reports the differences)")
     p.add_argument("--allow-unvalidated-prompt", action="store_true",
                    help="dev only (refused at any other stage): seed agent.system.* texts that have no "
-                        "current record in prompt_validation.json; the plan lists each one")
+                        "current record in prompt_validation.json, and resolver texts or modes that "
+                        "resolver_validation.json doesn't cover or confirm; the plan lists each one")
     p.add_argument("--region", help="AWS region (default: a table ARN's, then AWS_DEFAULT_REGION or AWS_REGION, "
                                     "then us-east-1)")
     add_mode_args(p)
@@ -1392,6 +1525,10 @@ def main(argv: list[str] | None = None, *, store: Store | None = None) -> int:
         check_agent_texts(catalog_doc)  # before the gate, no override
         prompt_gate = check_prompt_gate(catalog_doc, *load_prompt_validation(d),
                                         stage=args.stage, allow_unvalidated=args.allow_unvalidated_prompt)
+        policy_doc = load_json(d / "policy.json")
+        check_resolver_texts(catalog_doc, policy_doc)  # before the gate, no override
+        resolver_gate = check_resolver_gate(catalog_doc, policy_doc, d, stage=args.stage,
+                                            allow_unvalidated=args.allow_unvalidated_prompt)
         outputs = load_cdk_outputs(args.cdk_outputs)
         overrides = parse_pairs(args.table, what="--table")
         tables = resolve_tables(outputs, overrides, require=SEEDED_TABLES if args.apply else ())
@@ -1409,7 +1546,7 @@ def main(argv: list[str] | None = None, *, store: Store | None = None) -> int:
     slots_merge: SlotsMerge | None = None
     redaction_merge: RedactionMerge | None = None
     prompts_merge: PromptsMerge | None = None
-    report_parts: list[str] = [render_prompt_report(prompt_gate)]
+    report_parts: list[str] = [render_prompt_report(prompt_gate), render_resolver_report(resolver_gate)]
     if args.apply or table_named(outputs, overrides, "policy"):
         try:
             if store is None:
@@ -1518,6 +1655,10 @@ def main(argv: list[str] | None = None, *, store: Store | None = None) -> int:
         # Unvalidated agent prompts seeded in dev (--allow-unvalidated-prompt) are logged at WARNING.
         obs.emit(log, logging.WARNING, "script_step", script="seed", step="agent_prompts",
                  outcome="unvalidated", texts=[_entry(k) for k in prompt_gate.unvalidated])
+    if resolver_gate.unvalidated:
+        # Resolver texts seeded in dev without a current record are logged at WARNING: part names only.
+        obs.emit(log, logging.WARNING, "script_step", script="seed", step="resolver_texts",
+                 outcome="unvalidated", parts=resolver_gate.unvalidated)
     if args.overwrite_redaction and redaction_merge is not None:
         # A full overwrite of the stored redaction setting is logged at WARNING.
         obs.emit(log, logging.WARNING, "script_step", script="seed", step="redaction",

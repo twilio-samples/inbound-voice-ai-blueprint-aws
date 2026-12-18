@@ -22,7 +22,7 @@ has seen (:meth:`~FailoverState.record`) and, when the bridge has a fresh one, t
   least ``dwell_s`` apart.
 * **A local unavailable mark never lapses on a timer** and survives the idle reset. It clears
   when this process has seen a fleet view mark the entry unavailable and a later one show it not
-  unavailable (the poller's recheck succeeded), by :meth:`FailoverState.mark_available`, or on restart.
+  unavailable (the poller's recheck succeeded), or on restart.
   A fleet view that says not unavailable before it ever said unavailable may not have seen this
   process's report yet, so the mark stands (worse-of) and :meth:`FailoverState.unconfirmed` names the
   entry, for the reporter to report it again on every flush until the fleet shows it. **Backstop:** if
@@ -87,8 +87,8 @@ class Transition:
     new: EntryState
     at_s: float
     stats: Stats | None = None
-    #: Why a local unavailable mark cleared: ``"fleet"`` (the fleet's recheck), ``"unconfirmed"`` (the
-    #: backstop) or ``"check"`` (:meth:`FailoverState.mark_available`); ``None`` for other changes.
+    #: Why a local unavailable mark cleared: ``"fleet"`` (the fleet's recheck) or ``"unconfirmed"`` (the
+    #: backstop); ``None`` for other changes.
     cause: str | None = None
 
 
@@ -213,18 +213,6 @@ class FailoverState:
             return None  # too soon after its last mark
         h.state, h.since_s, h.last_trip_s, h.lapse_from_s = EntryState.DEGRADED, t, t, t
         return Transition(i, EntryState.HEALTHY, EntryState.DEGRADED, t, stats)
-
-    def mark_available(self, index: int, *, now: float | None = None) -> Transition | None:
-        """Entry ``index`` is usable again by a check without caller traffic: healthy, fresh window.
-        The fleet path clears marks by itself (:meth:`advance`); this is for any other such check."""
-        i = self._index(index)
-        t = self._now(now)
-        self.advance(now=t)
-        h = self._entries[i]
-        if h.state is not EntryState.UNAVAILABLE:
-            return None
-        h.reset(t)
-        return Transition(i, EntryState.UNAVAILABLE, EntryState.HEALTHY, t, cause="check")
 
     def unconfirmed(self, *, now: float | None = None, fleet: FleetView | None = None) -> tuple[int, ...]:
         """The entries marked unavailable here that no fleet view has shown unavailable since the mark

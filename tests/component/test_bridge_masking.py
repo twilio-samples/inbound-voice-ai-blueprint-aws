@@ -340,6 +340,40 @@ def test_timer_phrase_on_a_slow_first_hop(caplog: pytest.LogCaptureFixture) -> N
     assert GENERIC not in d.agent.all_inputs_text() and GENERIC not in d.ai_turn_text()
 
 
+def _slow_turn_frames(*, hand_back: bool) -> list[str]:
+    """The text tokens of a turn whose agent takes 0.15 s with a 50 ms acknowledgement timer,
+    through the simulator so the session's welcome is armed; ``hand_back`` makes the call a
+    re-entry after a hand-off with a welcome playing."""
+    from owlbank import last_spoken
+    from tests.component.test_welcome_history_bridge import PAY_TOOL, payment_env
+
+    rig = make_rig(policy_doc=masked_policy_doc(after_ms=50), script=[say("Here you go.")])
+    rig.agent.delay_s = 0.15
+    extra: dict[str, Any] = {}
+    if hand_back:
+        extra = {"pending_tool": PAY_TOOL, "pending_result": payment_env(),
+                 "last_spoken": last_spoken.seal(SEALER, "Thanks for waiting.", call_sid=CALL_SID, now=NOW)}
+    write_call_state(rig.store, **extra)
+
+    async def go() -> list[dict[str, Any]]:
+        sim = rig.sim()
+        await sim.connect()
+        await sim.idle()
+        frames = await sim.prompt("hello")
+        await sim.hangup()
+        return frames
+
+    return [f["token"] for f in run(go()) if f.get("type") == "text"]
+
+
+def test_no_timer_phrase_over_a_hand_back_welcome() -> None:
+    """The hand-back welcome plays as the turn starts, so no timed acknowledgement follows it
+    (the caller would hear two "one moment" phrases in a row). The same slow turn without a
+    welcome over it still gets its acknowledgement."""
+    assert GENERIC + " " in _slow_turn_frames(hand_back=False)
+    assert GENERIC + " " not in _slow_turn_frames(hand_back=True)
+
+
 def test_slow_first_hop_then_masked_tool_speaks_the_acknowledgement_then_the_tool_phrase(
         caplog: pytest.LogCaptureFixture) -> None:
     """One timed acknowledgement and one per-tool phrase in the same turn, in

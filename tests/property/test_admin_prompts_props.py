@@ -124,7 +124,7 @@ _composed = st.lists(_fragments, max_size=6).map("".join)
 _generated_keys = st.one_of(
     st.sampled_from(sorted(PROTECTED)),
     st.sampled_from(TOOLS).map(lambda t: f"confirm.{t}"),
-    st.from_regex(r"(confirm|agent|greeting|mask|arg|option|tool|clarify)\.[a-z0-9_.-]{1,20}",
+    st.from_regex(r"(confirm|agent|greeting|mask|arg|option|tool)\.[a-z0-9_.-]{1,20}",
                   fullmatch=True),
     st.sampled_from(["_meta", "Greeting.generic", "mask.{x}", "confirm", "agent", "x"]),
 )
@@ -212,7 +212,7 @@ def test_prompt_edit_outcomes(write: tuple[str, dict[str, Any]]) -> None:
     protected = protected_reason(key, TOOLS)
 
     # The exclusion rule matches the design's protected set (and nothing protected is missed).
-    if key in PROTECTED or key.startswith("confirm."):
+    if key in PROTECTED or key.startswith(("confirm.", "resolver.")):
         assert protected is not None
     else:  # nothing else is protected: agent.* is editable
         assert protected is None, (key, protected)
@@ -344,11 +344,11 @@ def test_mask_phrase_gains_an_allowed_placeholder_and_refuses_another() -> None:
 
 
 def test_protected_set_covers_the_design() -> None:
-    """The read-backs and outcomes of every deterministic-confirm tool and clarify.yes_no."""
+    """The read-backs and outcomes of every deterministic-confirm tool and the shared follow-up re-ask."""
     for key in PROTECTED:
         assert protected_reason(key, TOOLS) == "protected read-back"
-    assert "clarify.yes_no" in PROTECTED
-    assert protected_reason("clarify.digits", TOOLS) is None
+    assert "slot.followup.no_match" in PROTECTED
+    assert protected_reason("login.zip.no_match", TOOLS) is None
     assert protected_reason("login.phone_number", TOOLS) is None
     assert all(protected_reason(k, TOOLS) is None for k in KEYS if k.startswith(("agent.", "mask.")))
 

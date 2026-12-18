@@ -27,7 +27,9 @@ new ``mask.*``, ``arg.*`` or ``option.*`` key is added) are read or written.
 
 **Prompt editing by exclusion**. Every catalog key is editable except the protected
 ones (:func:`protected_reason`): the deterministic read-backs and outcomes
-(:func:`owlbank.policy.confirm_prompt_keys` of any tool, and every ``confirm.*`` key). The
+(:func:`owlbank.policy.confirm_prompt_keys` of any tool, and every ``confirm.*`` key), and the
+resolver's language notes and examples (``resolver.*``), which only a seed with a current
+``data/resolver_validation.json`` record writes. The
 model instructions (``agent.*``) are editable like any other key and audited the same way;
 ``scripts/prompt_suite.py`` is how to check an edit per model. A
 protected key is refused with 403 ``protected`` before anything is written or audited. Every
@@ -63,7 +65,8 @@ from owlbank import policy as policy_mod
 from owlbank.catalog import CatalogError, PromptCatalog
 from owlbank.masking_config import MaskingSettings
 from owlbank.policy import MASK_GENERIC_KEYS, Policy, PolicyError, PolicySectionError
-from owlbank.slot_policy import alias_conflicts, load_slot
+from owlbank.slot_policy import alias_conflicts, declares_options, load_slot
+from owlbank.slots.types.registry import REGISTRY
 from owlbank.store import Expect, Store, TransactionCancelled, TxPut
 
 from . import audit
@@ -88,6 +91,8 @@ MAX_AGENT_PROMPT_CHARS = 16_000
 MARKUP_CHARS: tuple[str, ...] = ("<", ">")
 CONFIRM_PREFIX = "confirm."
 PROTECTED_READBACK = "protected read-back"
+RESOLVER_PREFIX = "resolver."
+PROTECTED_RESOLVER = "resolver text, changed only by a validated seed"
 _TOOL_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _PROMPT_KEY = re.compile(r"[a-z][A-Za-z0-9_.-]{0,159}")
 _PROMPT_PREFIX = re.compile(r"[a-z][a-z0-9_.-]{1,127}")
@@ -116,8 +121,11 @@ def protected_reason(key: str, tools: Iterable[str] = ()) -> str | None:
 
     The read-back confirmations and outcomes a deterministic confirm speaks are protected for
     every tool that could be configured with one (``tools`` plus the default deterministic
-    tools), and every ``confirm.*`` key besides. Model instructions (``agent.*``) are not
+    tools), and every ``confirm.*`` key besides; the resolver's text (``resolver.*``) too, since
+    the seed gate on its validation record is what keeps it measured. Model instructions (``agent.*``) are not
     protected: edits are audited like any other."""
+    if key.startswith(RESOLVER_PREFIX):
+        return PROTECTED_RESOLVER
     names = {*tools, *policy_mod.DEFAULT_CONFIRM}
     if key.startswith(CONFIRM_PREFIX) or any(key in policy_mod.confirm_prompt_keys(t) for t in names):
         return PROTECTED_READBACK
@@ -649,9 +657,10 @@ class ConfigRoutes:
 
     def _check_option_prompt(self, key: str, meta: Mapping[str, Any], cmeta: Mapping[str, Any],
                              texts: Mapping[tuple[str, str], str]) -> None:
-        """``option.<slot>.<value>``: a choice slot ``meta.slots`` lists, a value of the option form
-        (it needn't be an option yet: the spoken name comes first), non-empty texts without braces,
-        and no spoken name or alias shared by two of the slot's options."""
+        """``option.<slot>.<value>``: a slot ``meta.slots`` lists whose type declares its options, a
+        value of the option form (it needn't be an option yet: the spoken name comes first),
+        non-empty texts without braces, and no spoken name or alias shared by two of the slot's
+        options."""
         m = _OPTION_KEY.fullmatch(key)
         raw_listed = meta.get("slots")
         listed: list[Any] = raw_listed if isinstance(raw_listed, list) else []
@@ -662,7 +671,8 @@ class ConfigRoutes:
         settings = None
         if m is not None and raw is not None and m.group(1) not in factors:
             settings, _ = load_slot(m.group(1), raw, factor_def=None)
-        if m is None or settings is None or settings.decl.slot_type != "choice":
+        t = None if settings is None else REGISTRY.get(settings.decl.slot_type)
+        if m is None or settings is None or t is None or not declares_options(t):
             raise ApiError(400, "invalid", "not the spoken name of an option of a choice slot "
                                            "(option.<slot>.<value>)", field="key")
         for (_, lang), text in texts.items():

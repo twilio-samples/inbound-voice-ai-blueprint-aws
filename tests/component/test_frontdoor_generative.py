@@ -390,7 +390,7 @@ def test_the_read_back_and_other_sentences_never_speak_the_say() -> None:
     out = ResolverOutput(kind="none", say=SENTINEL, say_lang=EN)
     h = build_g(out, out, out, out)
     call = card_call(h, 14)
-    root = speak(h, call, "hmm")                   # card: unclear -> clarify.choice
+    root = speak(h, call, "hmm")                   # card: unclear -> confirm.card.no_match
     assert says(root) == [PROMPT]  # the question lists the cards; no "Please say" first
     assert h.resolver.calls[-1]["generative"] is True
     root = speak(h, call, "the OwlBank Purple Card")

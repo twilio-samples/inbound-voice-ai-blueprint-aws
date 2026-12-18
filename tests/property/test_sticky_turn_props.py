@@ -42,6 +42,7 @@ from tests.strands_fakes import (
     FakeMemoryData,
     FakeModel,
     client_error,
+    STALL_CLOCK,
     light_memory_client,
     memory_factory,
     new_id,
@@ -70,7 +71,7 @@ class StepModel(FakeModel):
         self.log.append(self.index)
         b = self.behaviours.pop(0) if self.behaviours else "text"
         if b == "hang":
-            await asyncio.sleep(30)
+            await STALL_CLOCK.stall(30)
         if b == "hard":
             raise client_error("ThrottlingException")
         chunks = (tool_msg((new_id(), "get_balance", {"account": "checking"})) if b == "tool"
@@ -131,7 +132,7 @@ def make_client(n: int, fakes: list[StepModel], data: FakeMemoryData) -> Strands
         StrandsSettings(models=tuple(ModelEntry(id=IDS[i], **shapes[i]) for i in range(n)),  # type: ignore[arg-type]
                         region="us-east-1", memory_id="mem-1"),
         model_factory=lambda one, _sid: by_id[one.primary.id], session_manager_factory=memory_factory(data),
-        failover_state=state)
+        failover_state=state, guard_clock=STALL_CLOCK)
 
 
 def move_of(client: StrandsAgentClient) -> Any:

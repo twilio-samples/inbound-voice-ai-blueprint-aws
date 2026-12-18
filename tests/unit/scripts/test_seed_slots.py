@@ -44,11 +44,6 @@ def seeded_store() -> MemoryStore:
 # --------------------------------------------------------------------------- pure merge
 
 
-def test_slot_keys_are_the_seeded_slot_items() -> None:
-    items = Policy.to_items(POLICY)
-    assert seed.slot_keys(items) == SLOT_PKS
-
-
 def test_merged_keys_are_slot_resolution_and_the_slot_items() -> None:
     items = Policy.to_items(POLICY)
     assert seed.slot_merge_keys(items) == MERGED_PKS

@@ -80,7 +80,8 @@ TURNS: dict[str, tuple[dict[str, str], frozenset[str], bool]] = {
 #: Ordinal turns: the position they pick from the cards the question just listed.
 ORDINALS = {"second": 1, "last": -1}
 #: Questions that list the caller's cards.
-LISTING = ("prompt.card", "slot.disambiguate", "slot.not_available_many", "clarify.choice")
+LISTING = ("confirm.card", "slot.disambiguate", "slot.not_available_many",
+           "confirm.card.no_match")
 
 values = st.sampled_from([None, "red", "purple", "rewards", "yes", "no", "credit_card", "25.00",
                           "1", SENTINEL])
@@ -237,7 +238,7 @@ def test_the_card_paid_is_the_callers_named_or_confirmed_card(
             assert [e["prompt_key"] for e in last] == [
                 "slot.not_available_one" if len(cards) == 1 else "slot.not_available_many"]
         elif _confirming(h, call):
-            assert [e["prompt_key"] for e in last] == ["prompt.card"]     # asked, never mapped
+            assert [e["prompt_key"] for e in last] == ["confirm.card"]     # asked, never mapped
             text = last[0]["rendered_text"]
             assert all(_names(text, c) for c in cards)                    # 18.13: lists them
             assert [text.index(NAMES[c]) for c in cards] == sorted(

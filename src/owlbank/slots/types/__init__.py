@@ -9,10 +9,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
-SlotType = Literal["digits", "yes_no", "choice", "amount", "date"]
-SLOT_TYPES: tuple[str, ...] = ("digits", "yes_no", "choice", "amount", "date")
+if TYPE_CHECKING:
+    from owlbank.slot_policy import SlotUse
 
 #: Where a resolution came from: the keypad, the deterministic speech
 #: parse (a spoken option name is ``speech``, an alias ``alias``, an ordinal reference to the
@@ -21,6 +21,27 @@ SLOT_TYPES: tuple[str, ...] = ("digits", "yes_no", "choice", "amount", "date")
 Source = Literal["dtmf", "speech", "alias", "ordinal", "command", "model", "short_digits", "none"]
 SOURCES: tuple[str, ...] = ("dtmf", "speech", "alias", "ordinal", "command", "model",
                             "short_digits", "none")
+
+#: Sources whose answer is the caller's own words or keys, read by deterministic code. Only an
+#: answer from one of these may count as a deterministic yes, and a value from any other source
+#: (the resolver) gets the stricter checks of :meth:`~owlbank.slots.types.base.SlotType.canon`.
+DETERMINISTIC_SOURCES: frozenset[str] = frozenset({"dtmf", "speech", "alias", "ordinal", "command"})
+
+
+def _registered(slot_type: object) -> bool:
+    """Whether ``slot_type`` names a registered slot type. The registry is imported on use, since
+    its type modules import this module."""
+    from owlbank.slots.types.registry import REGISTRY
+
+    return isinstance(slot_type, str) and slot_type in REGISTRY
+
+
+def declares_options(slot_type: str) -> bool:
+    """Whether a slot of the registered ``slot_type`` lists its own options (a choice), so a
+    collected one carries them. Imported on use, as for :func:`_registered`."""
+    from owlbank.slots.types.registry import REGISTRY
+
+    return REGISTRY[slot_type].declares_options
 
 # ------------------------------------------------------------- slot modes
 
@@ -33,43 +54,62 @@ ModelOutcome = Literal["not_called", "ok", "timeout", "error", "refusal", "malfo
 MODEL_OUTCOMES: tuple[str, ...] = ("not_called", "ok", "timeout", "error", "refusal", "malformed",
                                    "ungrounded")
 
-PendingKind = Literal["confirm_digits", "confirm_option", "disambiguate", "not_available_one",
-                      "not_available_many", "correction_reask"]
-PENDING_KINDS: tuple[str, ...] = ("confirm_digits", "confirm_option", "disambiguate",
+PendingKind = Literal["confirm_digits", "confirm_value", "confirm_option", "disambiguate",
+                      "not_available_one", "not_available_many", "correction_reask"]
+PENDING_KINDS: tuple[str, ...] = ("confirm_digits", "confirm_value", "confirm_option", "disambiguate",
                                   "not_available_one", "not_available_many", "correction_reask")
 
 Scope = Literal["current", "earlier"]
 SCOPES: tuple[str, ...] = ("current", "earlier")
 
+#: Why a resolver value did or didn't ground (:func:`owlbank.slots.grounding.ground_with_reason`):
+#: it grounded; a digit answer's digits weren't held by the caller's number runs; the value isn't
+#: one of the slot's options; a currency, number or date value isn't a whole phrase of the caller's
+#: words; the value isn't of the slot's type or is outside its constraints; or a correction names no
+#: slot that can be corrected. A code, never a value, so it may go in a structural trace.
+GroundReason = Literal["ok", "digit_not_said", "option_unknown", "not_in_utterance", "type_invalid",
+                       "target_ineligible"]
+GROUND_REASONS: tuple[str, ...] = ("ok", "digit_not_said", "option_unknown", "not_in_utterance",
+                                   "type_invalid", "target_ineligible")
+
 
 @dataclass(frozen=True, slots=True)
-class SlotDecl:
+class Decl:
     """What a prompt step asks for.
 
-    ``constraints`` by slot type:
+    ``slot_type`` is a key of :data:`owlbank.slots.types.registry.REGISTRY`, and the registered
+    type reads ``constraints``:
 
     * ``digits``: ``length`` or ``minLength``/``maxLength``.
+    * ``phone``: none; the length is always ten, and ``length: 10`` may repeat it.
     * ``yes_no``: none.
     * ``choice``: ``options``: list of ``{"value", "labelKey"}`` (``label_key`` also
       accepted), optional ``"dtmf"`` key per option (default: 1-based position).
-    * ``amount``: ``min``, ``max`` (numbers or decimal strings), ``currency`` (``USD``).
+    * ``currency``: ``min``, ``max`` (numbers or decimal strings), ``currency`` (``USD``).
+    * ``number``: ``min``, ``max`` (non-negative integers).
     * ``date``: ``min``, ``max`` (ISO dates).
+
+    ``end_of_input_s``, when set, is how many whole seconds of silence end the caller's answer,
+    spoken or keyed; unset, the deployment's timeouts apply.
     """
 
-    slot_type: SlotType
+    slot_type: str
     constraints: Mapping[str, Any] = field(default_factory=dict)
     label_key: str | None = None
-    prompt_key: str | None = None
     max_retries: int = 1
+    end_of_input_s: int | None = None
 
     def __post_init__(self) -> None:
-        if self.slot_type not in SLOT_TYPES:
+        if not _registered(self.slot_type):
             raise ValueError(f"unknown slot type {self.slot_type!r}")
         if self.max_retries < 0:
             raise ValueError("max_retries must be >= 0")
+        eoi = self.end_of_input_s
+        if eoi is not None and (isinstance(eoi, bool) or not isinstance(eoi, int) or eoi < 1):
+            raise ValueError("end_of_input_s must be a positive whole number of seconds")
 
     @classmethod
-    def from_json(cls, data: Mapping[str, Any]) -> SlotDecl:
+    def from_json(cls, data: Mapping[str, Any]) -> Decl:
         """Build from the handover's camelCase declaration. A ``sensitive`` key is not read:
         whether a slot is sensitive is a slot setting (:class:`owlbank.slot_policy.SlotSettings`,
         model-assisted slots)."""
@@ -77,7 +117,6 @@ class SlotDecl:
             slot_type=data["slotType"],
             constraints=dict(data.get("constraints") or {}),
             label_key=data.get("labelKey"),
-            prompt_key=data.get("promptKey"),
             max_retries=int(data.get("maxRetries", 1)),
         )
 
@@ -95,32 +134,18 @@ class SlotDecl:
         return out
 
 
-@dataclass(frozen=True, slots=True)
-class SpeechParse:
-    """A deterministic speech parse and where it read the value.
-
-    ``value`` is the candidate (validated by the caller). ``value_runs`` are indices into
-    ``number_runs(NFC(speech), ("en", "es"))`` of the runs that supplied it, and ``span`` is the
-    ``(start, end)`` of the matched phrase in the NFC speech (``yes_no``, ``choice``). Both are
-    ``None`` when the parse can't say (no value, an ``amount`` or ``date`` slot, or the words
-    can't be located): :func:`owlbank.sensitive.placeholder_text` then falls back."""
-
-    value: str | None
-    value_runs: tuple[int, ...] | None = None
-    span: tuple[int, int] | None = None
-
-
 # --------------------------------------------------------------------------- resolution
 
 
 @dataclass(frozen=True, slots=True)
 class OptionView:
     """One known choice option as the call sees it: its value, its spoken name and its aliases,
-    all in the call's language."""
+    all in the call's language, and its own keypad key (``None`` when it is picked by position)."""
 
     value: str
     name: str
     aliases: tuple[str, ...] = ()
+    dtmf: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,7 +158,7 @@ class CollectedSlot:
     a correction of it can name a valid option. Which option was chosen is never here."""
 
     name: str
-    slot_type: SlotType
+    slot_type: str
     label: str                       # catalog text in the call's language
     scope: Scope
     verified: bool                   # sent to the auth service
@@ -141,14 +166,14 @@ class CollectedSlot:
     caller_options: tuple[str, ...] = ()     # choice only: the caller's, a subset of options
 
     def __post_init__(self) -> None:
-        if self.slot_type not in SLOT_TYPES:
+        if not _registered(self.slot_type):
             raise ValueError(f"unknown slot type {self.slot_type!r}")
         if self.scope not in SCOPES:
             raise ValueError(f"unknown scope {self.scope!r}")
         if not isinstance(self.options, tuple) or not isinstance(self.caller_options, tuple):
             raise ValueError("options and caller_options must be tuples")
-        if self.slot_type != "choice" and (self.options or self.caller_options):
-            raise ValueError("only a choice slot carries options")
+        if not declares_options(self.slot_type) and (self.options or self.caller_options):
+            raise ValueError("only a slot whose type declares options carries them")
         if any(not isinstance(o, OptionView) for o in self.options):
             raise ValueError("options must be OptionView")
         values = {o.value for o in self.options}
@@ -168,7 +193,7 @@ class Pending:
     slot: str
     option: str | None = None                 # the option the question names
     candidates: tuple[str, ...] = ()
-    sealed_value: str | None = None           # confirm_digits: the grounded value, sealed
+    sealed_value: str | None = None           # confirm_digits, confirm_value: the value, sealed
     #: The option values in the order the question just read them (for ordinals); empty
     #: when the question listed nothing.
     listed: tuple[str, ...] = ()
@@ -184,6 +209,41 @@ class Pending:
             raise ValueError("listed values must be distinct")
 
 
+#: The example answer that means the reply gives no value for the slot.
+NO_ANSWER = "none"
+
+
+@dataclass(frozen=True, slots=True)
+class ResolverExample:
+    """One worked example for the resolver: a reply and the value it gives (canonical), or
+    :data:`NO_ANSWER`; ``kind`` names the reading when it is not a value (one of
+    ``resolver_texts.EXAMPLE_KINDS``), and then the answer is :data:`NO_ANSWER`. Examples show how to read a reply; they are never the caller's words."""
+
+    said: str
+    answer: str
+    kind: str | None = None
+
+    def to_doc(self) -> dict[str, str]:
+        doc = {"said": self.said, "answer": self.answer}
+        if self.kind is not None:
+            doc["kind"] = self.kind
+        return doc
+
+
+@dataclass(frozen=True, slots=True)
+class ResolverTexts:
+    """The resolver's catalog text for one call's language: the language notes
+    (``resolver.language_notes``) and the default examples per slot type
+    (``resolver.examples.<type>``). Both reach the model in the request, never in the system
+    text, so the system text is the same in every language."""
+
+    language_notes: str = ""
+    type_examples: Mapping[str, tuple[ResolverExample, ...]] = field(default_factory=dict)
+
+
+NO_RESOLVER_TEXTS = ResolverTexts()
+
+
 @dataclass(frozen=True, slots=True)
 class ResolveContext:
     """What :func:`resolve` knows beyond the slot and the input."""
@@ -196,6 +256,9 @@ class ResolveContext:
     collected: tuple[CollectedSlot, ...]
     pending: Pending | None
     budget_ms: int
+    resolver_texts: ResolverTexts = NO_RESOLVER_TEXTS
+    #: The slot use being asked: its hint and examples, when set, replace the slot's.
+    use: SlotUse | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,6 +277,13 @@ class Resolution:
     say: str | None = None                    # generative only, unchecked here
     utterance_for_ai: str | None = None       # sensitive slot: [<slot name>] placeholder
     redacted_spans: tuple[tuple[int, int], ...] = ()   # character spans of the speech replaced
+    # Telemetry, not outcome: two resolutions of the same answer are equal whatever their timings,
+    # so neither field takes part in comparison or hashing.
+    #: Structural troubleshooting fields only (numbers, hashes, codes), never words or values.
+    trace: Mapping[str, Any] = field(default_factory=dict, compare=False)
+    #: Unredacted request and reply, present only when debug content was asked for. Only the
+    #: troubleshooting trace writer may read it.
+    debug: Mapping[str, Any] | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         if self.match not in MATCHES:

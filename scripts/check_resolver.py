@@ -1,9 +1,9 @@
 """scripts/check_resolver.py: the live resolver check at deploy.
 
 One real Converse call per resolver tool (``resolve_answer``, ``resolve_answer_generative``), built by
-the resolver's own request code (:meth:`BedrockResolver.request`) from a fixed synthetic request: an
-English ``ssn4`` question (digits, length 4) and the reply "seven seven and seven seven". No caller
-data. The client is the front door's (:func:`client_for_budget`: ``connect_timeout = read_timeout =
+the resolver's own request code (:meth:`BedrockResolver.request`) from a fixed synthetic request: the
+shared cases file's ``check_default`` case (``data/resolver_cases.json``), an English ``ssn4``
+question (digits, length 4) and the reply "seven seven and seven seven". No caller data. The client is the front door's (:func:`client_for_budget`: ``connect_timeout = read_timeout =
 budget``, one attempt), and the reply is parsed by the resolver's own parser (``output_from_tool``).
 
 A call passes only if Bedrock accepted it, the outcome is ``ok``, the value is ``7777`` and the wall
@@ -19,7 +19,7 @@ while Bedrock invocation logging delivers text in ``--region``, unless ``--accep
 calls of ``default``, so a cold first call doesn't fail the budget.
 
 ``--scenarios`` picks what runs: ``default`` (the two tool calls above), ``phone`` (the keyed-in
-phone login's :data:`PHONE_SCENARIOS` through the engine against the real model, one line per
+phone login's :data:`PHONE_SCENARIOS` (the cases file's ``check_phone`` cases) through the engine against the real model, one line per
 scenario: its name, mode, the engine's match and PASS or FAIL; never the utterance) or ``all``.
 
 Usage (repository root; after every deploy whose ``slotModeCeiling`` isn't ``deterministic``)::
@@ -46,6 +46,7 @@ if __package__ in (None, ""):  # run as a file: make `scripts` importable
 
 from owlbank.policy import Policy  # noqa: E402
 from owlbank.slot_policy import DEFAULT_RESOLVER_BUDGET_MS  # noqa: E402
+from owlbank.slots import cases as cases_file  # noqa: E402
 from owlbank.slots import commands_from_catalog, make_context, resolve  # noqa: E402
 from owlbank.slots.resolver import (  # noqa: E402
     GENERATIVE_TOOL_NAME,
@@ -63,31 +64,61 @@ from scripts.bench.slot_model_bench import (  # noqa: E402 - the bench's guard, 
     read_logging_config,
 )
 
-EXPECTED_VALUE = "7777"
-UTTERANCE = "seven seven and seven seven"
+#: The shared cases file's tags for each ``--scenarios`` value.
+SCENARIO_TAGS: dict[str, tuple[str, ...]] = {
+    "default": ("check_default",),
+    "phone": ("check_phone",),
+    "all": ("check_default", "check_phone"),
+}
+SCENARIO_SETS = tuple(SCENARIO_TAGS)
+DATA = ROOT / "data"
+CASES = cases_file.load()
+
+
+def scenario_ids(name: str, cf: cases_file.CasesFile = CASES) -> tuple[str, ...]:
+    """The case IDs a ``--scenarios`` value selects, in file order within each tag."""
+    return tuple(c.id for tag in SCENARIO_TAGS[name] for c in cf.tagged(tag))
+
+
+def _default_case(cf: cases_file.CasesFile) -> cases_file.ResolverCase:
+    (case,) = cf.tagged("check_default")
+    return case
+
+
+def _request(case: cases_file.ResolverCase) -> ResolverRequest:
+    """The fixed request from the case: its slot's type, constraints and catalog label."""
+    policy = Policy.from_dict(json.loads((DATA / "policy.json").read_text()))
+    catalog = json.loads((DATA / "prompt_catalog.json").read_text())
+    s = policy.slot(case.asks)
+    labels = {e["key"]: e["text"] for e in catalog["entries"] if e["lang"] == case.lang}
+    return ResolverRequest(
+        language=case.lang,
+        question=case.question,
+        slot=SlotView(name=s.name, slot_type=s.decl.slot_type, label=labels.get(s.decl.label_key or "", ""),
+                      constraints=dict(s.decl.constraints)),
+        known_options=(),
+        caller_options=(),
+        collected=(),
+        pending=None,
+        utterance=case.utterance,
+    )
+
+
+_DEFAULT = _default_case(CASES)
+EXPECTED_VALUE = str(_DEFAULT.expect_value)
+UTTERANCE = _DEFAULT.utterance
 #: The fixed request: synthetic, no caller data.
-REQUEST = ResolverRequest(
-    language="en-US",
-    question="What are the last four digits of your Social Security number?",
-    slot=SlotView(name="ssn4", slot_type="digits", label="last four of your Social Security number",
-                  constraints={"length": 4}),
-    known_options=(),
-    caller_options=(),
-    collected=(),
-    pending=None,
-    utterance=UTTERANCE,
-)
+REQUEST = _request(_DEFAULT)
 #: An error message is cut to this many characters.
 MAX_MESSAGE = 300
 
 
 @dataclass(frozen=True, slots=True)
 class PhoneScenario:
-    """One ``phone`` slot fixture: what the caller said, the
-    mode, and what the engine must make of it. ``model_value`` is what the offline resolver fake
-    answers (``None``: the model has nothing); live, the model answers for itself and ``value`` is
-    the expectation. ``resolver_called`` is whether the engine reaches the resolver at all.
-    Made-up numbers only (407 and 544 are kept as spoken)."""
+    """One ``phone`` slot case as the check runs it: what the caller said, the mode, and what the
+    engine must make of it. ``model_value`` is what the offline resolver fake answers (``None``:
+    the model has nothing); live, the model answers for itself and ``value`` is the expectation.
+    ``resolver_called`` is whether the engine reaches the resolver at all."""
 
     name: str
     utterance: str
@@ -96,32 +127,24 @@ class PhoneScenario:
     value: str | None
     resolver_called: bool
     model_value: str | None = None
+    question: str = ""
+    lang: str = "en-US"
+    slot: str = "phone"
+
+    @classmethod
+    def of(cls, case: cases_file.ResolverCase) -> PhoneScenario:
+        """A case the model reads may come back exact or inferred; one the parser reads is exact."""
+        called = case.fake_value is not None
+        match = MODEL_MATCH if called and case.expect_kind in ("exact", "inferred") else case.expect_kind
+        return cls(name=case.id, utterance=case.utterance, mode=case.mode, match=match,
+                   value=case.expect_value, resolver_called=called, model_value=case.fake_value,
+                   question=case.question, lang=case.lang, slot=case.asks)
 
 
 #: A scenario the model resolves: its kind may be exact or inferred.
 MODEL_MATCH = "exact|inferred"
 
-PHONE_SCENARIOS: tuple[PhoneScenario, ...] = (
-    # A phrase with groups and filler between: the model reads it, the engine grounds it.
-    # The model's kind is its own call: exact and inferred are both accepted (confirm: never).
-    PhoneScenario("groups_with_filler", "Yeah the number is 407, eh 544, what was it 5555",
-                  "assisted", MODEL_MATCH, "4075445555", True, model_value="4075445555"),
-    # A self-correction of one group: the corrected group replaces only that group.
-    PhoneScenario("self_correction", "407 555... no, 544 5555",
-                  "assisted", MODEL_MATCH, "4075445555", True, model_value="4075445555"),
-    # A spoken leading "one" (country code) in front of the ten digits, in digits and in words:
-    # the parser drops it, no model (for words the model used to read it, and live it dropped
-    # the last digit instead).
-    PhoneScenario("leading_one_digits", "one 407 544 5555",
-                  "assisted", "exact", "4075445555", False),
-    PhoneScenario("leading_one_words", "one four oh seven five four four five five five five",
-                  "assisted", "exact", "4075445555", False),
-    # Deterministic mode never reaches the model: what the parser can't read is re-asked.
-    PhoneScenario("deterministic_re_asks", "Yeah the number is 407, eh 544, what was it 5555",
-                  "deterministic", "none", None, False),
-    PhoneScenario("deterministic_correction_re_asks", "407 555... no, 544 5555",
-                  "deterministic", "none", None, False),
-)
+PHONE_SCENARIOS: tuple[PhoneScenario, ...] = tuple(PhoneScenario.of(c) for c in CASES.tagged("check_phone"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,13 +229,12 @@ def run_scenario(sc: PhoneScenario, resolver: Any, *,
     a :class:`FakeResolver` offline or a :class:`BedrockResolver` live (``resolver_called`` is then
     only checked offline, where calls are recorded). ``budget_ms``: the resolver budget (default:
     ``slot_resolution``'s)."""
-    data = ROOT / "data"
-    catalog = json.loads((data / "prompt_catalog.json").read_text())
-    policy = Policy.from_dict(json.loads((data / "policy.json").read_text()))
-    labels = {e["key"]: e["text"] for e in catalog["entries"] if e["lang"] == "en-US"}
-    ctx = make_context(question_text="What is your phone number?", labels=labels,
-                       commands=commands_from_catalog(catalog["entries"], "en-US"), budget_ms=budget_ms)
-    r = resolve(policy.slot("phone"), digits=None, speech=sc.utterance, confidence=0.9, lang="en-US",
+    catalog = json.loads((DATA / "prompt_catalog.json").read_text())
+    policy = Policy.from_dict(json.loads((DATA / "policy.json").read_text()))
+    labels = {e["key"]: e["text"] for e in catalog["entries"] if e["lang"] == sc.lang}
+    ctx = make_context(question_text=sc.question, labels=labels,
+                       commands=commands_from_catalog(catalog["entries"], sc.lang), budget_ms=budget_ms)
+    r = resolve(policy.slot(sc.slot), digits=None, speech=sc.utterance, confidence=0.9, lang=sc.lang,
                 mode=sc.mode, ctx=ctx, resolver=resolver)  # type: ignore[arg-type]
     calls = getattr(resolver, "calls", None)
     if r.match not in sc.match.split("|") or r.value != sc.value:
@@ -251,9 +273,6 @@ def build_parser() -> argparse.ArgumentParser:
                     help="default: the two resolver tool calls; phone: the keyed-in phone scenarios "
                          "against the real model; all: both (default: default)")
     return ap
-
-
-SCENARIO_SETS = ("default", "phone", "all")
 
 
 def phone_line(sc: PhoneScenario, match: str, why: str | None) -> str:

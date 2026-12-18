@@ -8,14 +8,17 @@ the fallback). The properties:
 
 (i) no exact-value match (``redact_text``'s normalization);
 (ii) every run that supplied a value digit is replaced;
-(iii) every surviving number run (``number_runs``, both languages) is one token with one digit;
-(iv) with the fallback, no surviving run's digit occurs in the value;
-and words outside replaced runs and spans are kept in order, a lone word that supplied nothing
-being kept (located) unless its digit is in the value (fallback).
+(iii) no number run (``number_runs``, both languages) survives, lone number words included,
+located or not: a single digit of an abandoned attempt is hidden, and which words are hidden
+never depends on the value's digits;
+(iv) the output is the same for any two values of the same length (it reveals nothing about
+which digits the value holds);
+and words outside replaced runs and spans are kept in order.
 
 The generator knows what each piece is, so (ii) and the kept words are checked against the exact
-expected text; (i), (iii) and (iv) are also checked directly on the output, and again over
-arbitrary text. A last property covers the ``yes_no`` and ``choice`` span rule.
+expected text; (i) and (iii) are also checked directly on the output, and again over arbitrary
+text, and on an abandoned attempt said as single digits followed by the value, with the
+runs ``grounded_runs`` locates. A last property covers the ``yes_no`` and ``choice`` span rule.
 """
 
 from __future__ import annotations
@@ -32,7 +35,7 @@ from owlbank.sensitive import placeholder_text
 from owlbank.slot_policy import SlotSettings
 from owlbank.slots import number_runs
 from owlbank.slots.normalize import _JOINERS, NUMBER_WORDS, UNITS
-from owlbank.slots.types import SlotDecl
+from owlbank.slots.types import Decl
 
 LANGS = ("en", "es")
 SEED_SLOTS = {"zip": 5, "ssn4": 4, "otp": 6}
@@ -61,7 +64,7 @@ class Piece:
 
 
 def _slot(name: str) -> SlotSettings:
-    return SlotSettings(name=name, decl=SlotDecl("digits", {"length": SEED_SLOTS[name]}),
+    return SlotSettings(name=name, decl=Decl("digits", {"length": SEED_SLOTS[name]}),
                         is_factor=True, sensitive=True)
 
 
@@ -127,16 +130,12 @@ def _surviving_runs(out: str, token: str) -> list[tuple[str, int, str | None]]:
     return [(bare[r.start:r.end], r.tokens, r.digits) for r in number_runs(bare, LANGS)]
 
 
-def _check_output(out: str, value: str, token: str, *, fallback: bool) -> None:
+def _check_output(out: str, value: str, token: str) -> None:
     # (i) no exact-value match, by the scrub's matching and as a plain substring.
     assert not segments.contains_value(out.replace(token, " "), value)
     assert segments._norm_text(value) not in segments._norm_text(out.replace(token, "|"))
-    for text, tokens, digits in _surviving_runs(out, token):
-        # (iii) one token, one digit.
-        assert tokens == 1 and digits is not None and len(digits) == 1, (text, out)
-        # (iv) with the fallback, no surviving digit occurs in the value.
-        if fallback:
-            assert digits not in value, (text, out)
+    # (iii) no number run survives.
+    assert _surviving_runs(out, token) == [], out
 
 
 @settings(max_examples=400, deadline=None)
@@ -157,16 +156,12 @@ def test_cpm13a_placeholder(data: st.DataObject, generated: tuple[str, str, list
     out = placeholder_text(text, _slot(name), value, value_runs=value_runs if located else None)
 
     def kept(p: Piece) -> bool:
-        if p.kind == "words":
-            return True
-        if p.kind == "lone":
-            return located or p.digits not in value
-        return False  # (ii) the value's runs, and the runs that always go
+        return p.kind == "words"    # with a value every number run goes, lone words too
 
     expected = "".join((j if i else "") + (p.text if kept(p) else token)
                        for i, (p, j) in enumerate(zip(pieces, ["", *joins], strict=True)))
     assert out == _collapse(expected, token), (text, value_runs if located else None)
-    _check_output(out, value, token, fallback=not located)
+    _check_output(out, value, token)
 
 
 _ANY_PIECE = st.one_of(
@@ -196,15 +191,71 @@ def test_cpm13a_over_arbitrary_text(name: str, parts: list[str], data: st.DataOb
         value_runs = sorted(data.draw(st.sets(st.integers(0, max(len(runs) - 1, 0)))))
     out = placeholder_text(text, _slot(name), value, value_runs=value_runs)
     assert not segments.contains_value(out.replace(token, " "), value)
-    for run_text, tokens, digits in _surviving_runs(out, token):
-        assert tokens == 1 and digits is not None and len(digits) == 1, (run_text, out)
-        if value_runs is None:
-            assert digits not in value, (run_text, out)
+    assert _surviving_runs(out, token) == [], out
+
+
+@settings(max_examples=400, deadline=None)
+@given(name=st.sampled_from(sorted(SEED_SLOTS)), parts=st.lists(_ANY_PIECE, max_size=12),
+       data=st.data())
+def test_the_output_is_the_same_for_any_value_of_the_length(name: str, parts: list[str],
+                                                            data: st.DataObject) -> None:
+    """(iv) Two values of the same length, each with its own located runs (or none), give the
+    same text when neither value is in the words, so masking reveals nothing about which digits
+    the value holds."""
+    text = "".join(parts)
+    token = f"[{name}]"
+    nfc = unicodedata.normalize("NFC", text)
+    assume(token not in nfc)
+    n = SEED_SLOTS[name]
+    a, b = (data.draw(st.text("0123456789", min_size=n, max_size=n)) for _ in range(2))
+    assume(not segments.contains_value(nfc, a) and not segments.contains_value(nfc, b))
+    runs = len(number_runs(nfc, LANGS))
+
+    def located() -> list[int] | None:
+        if data.draw(st.booleans()):
+            return None
+        return sorted(data.draw(st.sets(st.integers(0, max(runs - 1, 0)))))
+
+    assert placeholder_text(text, _slot(name), a, value_runs=located()) == \
+        placeholder_text(text, _slot(name), b, value_runs=located())
+
+
+_THEN = {"en": ["then", "and then", "uh"], "es": ["luego", "y luego", "eh"]}
+_RESTART = {"en": ["no wait", "sorry, no", "no, let me start again"],
+            "es": ["no, espera", "perdón, no", "no, otra vez"]}
+
+
+@settings(max_examples=300, deadline=None)
+@given(name=st.sampled_from(sorted(SEED_SLOTS)), fam=st.sampled_from(LANGS), data=st.data())
+def test_single_digits_of_an_abandoned_attempt_never_survive(name: str, fam: str,
+                                                             data: st.DataObject) -> None:
+    """An attempt said one digit at a time, abandoned, then the value said the same way: with the
+    runs ``grounded_runs`` locates (or none), no single-digit run carrying a digit of the value
+    is left in the text."""
+    from owlbank.slots.grounding import grounded_runs
+
+    value = data.draw(st.text("0123456789", min_size=SEED_SLOTS[name], max_size=SEED_SLOTS[name]))
+    attempt = data.draw(st.text("0123456789", min_size=1, max_size=SEED_SLOTS[name]))
+
+    def said(digits: str) -> str:
+        words = [d if data.draw(st.booleans()) else data.draw(st.sampled_from(_UNIT_WORDS[fam][d]))
+                 for d in digits]
+        out = words[0]
+        for w in words[1:]:
+            out += f" {data.draw(st.sampled_from(_THEN[fam]))} {w}"
+        return out
+
+    speech = f"{said(attempt)}. {data.draw(st.sampled_from(_RESTART[fam]))}. {said(value)}"
+    token = f"[{name}]"
+    runs = grounded_runs(value, speech, lang=f"{fam}-US")
+    out = placeholder_text(speech, _slot(name), value, value_runs=runs)
+    for run_text, _, digits in _surviving_runs(out, token):
+        assert digits is None or not set(digits) & set(value), (run_text, out)
 
 
 _SPAN_SLOTS = {
-    "yes_no": (SlotDecl("yes_no"), ["yes", "no", "sí", "yeah", "that's right", "correct"]),
-    "account": (SlotDecl("choice", {"options": [{"value": "savings", "labelKey": "l.s"},
+    "yes_no": (Decl("yes_no"), ["yes", "no", "sí", "yeah", "that's right", "correct"]),
+    "account": (Decl("choice", {"options": [{"value": "savings", "labelKey": "l.s"},
                                                 {"value": "checking", "labelKey": "l.c"}]}),
                 ["savings", "checking", "ahorros", "the savings one"]),
 }

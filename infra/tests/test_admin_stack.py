@@ -366,8 +366,8 @@ def test_every_route_is_an_api_method_under_api(admin_any):
     from owlbank_infra.contract import admin_api_routes
 
     want = {(m, f"/api{t}") for m, t in admin_api_routes()}
-    assert len(want) == 21  # 15 + the slot routes (GET /slots, PUT /slots/{name},
-    # PUT /slots/resolution, POST /slots/preview) + GET and PUT /redaction
+    assert len(want) == 24  # 15 + the slot routes (GET /slots, PUT /slots/{name},
+    # PUT /slots/resolution, POST /slots/preview) + GET and PUT /redaction + 3 slot-use routes
     assert _routes_in(admin_any) == want
 
 
@@ -383,7 +383,7 @@ def test_every_method_is_a_lambda_proxy_with_the_authorizer(admin_any):
     # Only API Gateway invokes it, per method ARN (no test-invoke permissions, no Function URL).
     perms = _res(admin_any, "AWS::Lambda::Permission")
     api_perms = [p["Properties"] for p in perms if fn in json.dumps(p["Properties"]["FunctionName"])]
-    assert len(api_perms) == 21  # one per route (the slot and redaction routes included)
+    assert len(api_perms) == 24  # one per route (the slot and redaction routes included)
     for p in api_perms:
         assert p["Principal"] == "apigateway.amazonaws.com"
         arn = json.dumps(p["SourceArn"])

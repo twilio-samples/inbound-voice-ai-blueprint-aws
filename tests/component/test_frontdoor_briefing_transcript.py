@@ -134,12 +134,15 @@ def test_the_texts_are_not_logged(briefed, caplog: pytest.LogCaptureFixture) -> 
     assert event.has_summary is True and event.has_transcript is True
 
 
-def test_a_slow_pii_check_costs_the_model_budget_not_the_deadline(briefed, monkeypatch) -> None:
-    """Review finding: the summary check and the transcript read share one deadline, and the model
-    gets what is left of the briefing budget."""
+def test_a_slow_pii_check_costs_the_model_budget_not_the_deadline(briefed, monkeypatch, caplog) -> None:
+    """The summary check and the transcript read run together under one deadline, and the model
+    gets what is left of the briefing budget. The PII calls take 5 s each, so waiting for either
+    (or for both in turn) would take 5 s or more, and a deadline each would take two deadlines."""
     import time
 
+    from lambdas.frontdoor.app import BRIEFING_TRANSCRIPT_MS, BRIEFING_TRANSCRIPT_SHARE
     from owlbank import briefing, pii as pii_mod
+    caplog.set_level(logging.INFO)
     model = CapturingModel()
     h = briefed(model, config_kw={"briefing_budget_ms": 2000})
     h.app.d.transcripts = Reader()
@@ -150,13 +153,17 @@ def test_a_slow_pii_check_costs_the_model_budget_not_the_deadline(briefed, monke
     slow = pii_mod.FakePiiRedactor.redact
 
     def slower(self, text, **kw):
-        time.sleep(3)
+        time.sleep(5)
         return slow(self, text, **kw)
 
     monkeypatch.setattr(pii_mod.FakePiiRedactor, "redact", slower)
     started = time.monotonic()
     root = escalate(h, sid(48))
-    assert time.monotonic() - started < 2.5          # not the sum of two 3 s PII calls
+    elapsed = time.monotonic() - started
+    shared_ms = min(BRIEFING_TRANSCRIPT_MS, BRIEFING_TRANSCRIPT_SHARE * 2000)
+    event = next(r for r in caplog.records if r.getMessage() == "briefing_generated")
+    assert event.transcript_ms < 2 * shared_ms            # one deadline for both, not one each
+    assert elapsed < 4                                    # no wait for a 5 s PII call
     (facts,) = model.facts
     assert facts.summary is None and facts.transcript is None   # both late: dropped
     assert budgets and budgets[0] < 2000                  # the wait came off the model's budget

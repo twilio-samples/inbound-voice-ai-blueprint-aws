@@ -11,7 +11,6 @@ from .engine import (
     YES_NO_PENDING,
     hints,
     make_context,
-    option_labels,
     resolve,
     slot_options,
     utterance_for_ai,
@@ -35,22 +34,13 @@ from .resolver import (
 )
 from .types import (
     CollectedSlot,
+    Decl,
     OptionView,
     Pending,
     Resolution,
     ResolveContext,
-    SlotDecl,
-    SpeechParse,
 )
-from .validators import (
-    EARLY_OUTCOMES,
-    early_digits,
-    early_phone,
-    parse_dtmf,
-    parse_speech,
-    parse_speech_located,
-    validate,
-)
+from .validators import early_digits, early_phone
 
 #: Imported on first use: ``modes`` needs ``owlbank.slot_policy`` at import time, and
 #: ``slot_policy`` imports this package, so they can't load with it (PEP 562).
@@ -65,7 +55,6 @@ def __getattr__(name: str) -> Any:
 
 __all__ = [
     "DEFAULT_MODEL_ID",
-    "EARLY_OUTCOMES",
     "YES_NO_PENDING",
     "Action",
     "BedrockResolver",
@@ -80,8 +69,7 @@ __all__ = [
     "Resolver",
     "ResolverOutput",
     "ResolverRequest",
-    "SlotDecl",
-    "SpeechParse",
+    "Decl",
     "Turn",
     "client_for_budget",
     "commands_from_catalog",
@@ -98,14 +86,9 @@ __all__ = [
     "normalize",
     "normalize_located",
     "number_runs",
-    "option_labels",
-    "parse_dtmf",
-    "parse_speech",
-    "parse_speech_located",
     "resolve",
     "resolver",
     "slot_options",
     "spoken_digits",
     "utterance_for_ai",
-    "validate",
 ]

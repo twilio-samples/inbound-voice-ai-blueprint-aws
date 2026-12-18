@@ -151,13 +151,18 @@ from owlbank.obs import log_caught
 from owlbank.pii import RedactionConfig, RedactionConfigError, load_redaction_config, parse_redaction_config
 from owlbank.slot_policy import (
     RESOLUTION_ITEM,
+    USE_PREFIX,
+    USES_SECTION,
     ResolutionSettings,
     SlotPolicyError,
     SlotSettings,
+    SlotUse,
     load_slot,
     load_slot_resolution,
+    load_use,
     parse_slot,
     parse_slot_resolution,
+    parse_use,
 )
 from owlbank.store import Item, Store, timed_reload
 from owlbank.tools_contract import GATEWAY_LEVEL0_TOOLS
@@ -391,18 +396,6 @@ def load_tool_mask(name: str, row: Mapping[str, Any]) -> ToolMask | None:
                   "the tool gets no masking phrase" if mask is None else "using the default",
                   extra={"decision": "fallback_no_mask" if mask is None else "fallback_default"})
     return mask
-
-
-def parse_mask(name: str, row: Mapping[str, Any]) -> str | None:
-    """A tool's masking phrase key (strict). Absent or ``null`` means no phrase."""
-    mask = parse_tool_mask(name, row)
-    return None if mask is None else mask.phrase_key
-
-
-def load_mask(name: str, row: Mapping[str, Any]) -> str | None:
-    """:func:`parse_mask` that never raises: invalid gives no phrase and an ERROR."""
-    mask = load_tool_mask(name, row)
-    return None if mask is None else mask.phrase_key
 
 
 def parse_web_offers(raw: Any) -> tuple[WebOffer, ...]:
@@ -697,6 +690,8 @@ class _PolicyData:
     slot_problems: tuple[SlotPolicyError, ...]
     slot_resolution: ResolutionSettings
     slot_resolution_problems: tuple[SlotPolicyError, ...]
+    uses: Mapping[str, SlotUse]
+    use_problems: tuple[SlotPolicyError, ...]
     raw: Mapping[str, Any]
 
 
@@ -803,6 +798,8 @@ def _parse(doc: Mapping[str, Any]) -> _PolicyData:
     problems = _internal_problems(doc, _SLOT_PROBLEMS_KEY)
     slot_resolution = _parse_slot_resolution(doc.get(RESOLUTION_ITEM))
     resolution_problems = _internal_problems(doc, _RESOLUTION_PROBLEMS_KEY)
+    uses = _parse_uses(doc.get(USES_SECTION), slots)
+    use_problems = _internal_problems(doc, _USE_PROBLEMS_KEY)
 
     return _PolicyData(
         version=version,
@@ -828,14 +825,18 @@ def _parse(doc: Mapping[str, Any]) -> _PolicyData:
         slot_problems=tuple(problems),
         slot_resolution=slot_resolution,
         slot_resolution_problems=tuple(resolution_problems),
+        uses=uses,
+        use_problems=tuple(use_problems),
         raw=copy.deepcopy({k: v for k, v in doc.items()
-                           if k not in ("_notes", _SLOT_PROBLEMS_KEY, _RESOLUTION_PROBLEMS_KEY)}),
+                           if k not in ("_notes", _SLOT_PROBLEMS_KEY, _RESOLUTION_PROBLEMS_KEY,
+                                        _USE_PROBLEMS_KEY)}),
     )
 
 
 #: Where :func:`_doc_from_store` hands the lenient loaders' problems to :func:`_parse`.
 _SLOT_PROBLEMS_KEY = "_slot_problems"
 _RESOLUTION_PROBLEMS_KEY = "_slot_resolution_problems"
+_USE_PROBLEMS_KEY = "_slot_use_problems"
 
 
 def _internal_problems(doc: Mapping[str, Any], key: str) -> list[SlotPolicyError]:
@@ -854,6 +855,24 @@ def _parse_slot_resolution(raw: Any) -> ResolutionSettings:
         return parse_slot_resolution(raw)
     except SlotPolicyError as exc:
         raise PolicySectionError(exc.field, exc.message) from None
+
+
+def _parse_uses(raw: Any, slots: Mapping[str, SlotSettings]) -> dict[str, SlotUse]:
+    """The ``slotUses`` section, strict; absent gives no uses (the front door then fails closed on
+    every use, and seeding refuses a level factor with none)."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise PolicySectionError(USES_SECTION, "must be an object of use id -> use")
+    out: dict[str, SlotUse] = {}
+    for use_id, body in raw.items():
+        if isinstance(body, Mapping) and not (isinstance(body.get("slot"), str) and body["slot"] in slots):
+            continue  # asks a slot the policy doesn't have: no use, as for an unlisted one (seeding refuses it)
+        try:
+            out[use_id] = parse_use(use_id, body, slots=slots)
+        except SlotPolicyError as exc:
+            raise PolicySectionError(exc.field, exc.message) from None
+    return out
 
 
 def _parse_slots(raw: Any, factor_defs: Mapping[str, Any], *, from_store: bool) -> dict[str, SlotSettings]:
@@ -952,6 +971,7 @@ def _doc_from_items(reader: _BatchReader, store: Store) -> dict[str, Any]:
         raise PolicyError("policy meta max_level must be a positive int")
     tool_names, reason_names = _names(meta, "tools"), _names(meta, "reasons")
     listed_slots = meta.get("slots")
+    listed_uses = meta.get("uses")
     first_levels = min(max_level, _LEVELS_IN_FIRST_BATCH)
     reader.fetch([
         *(f"level#{n}" for n in range(1, first_levels + 1)),
@@ -959,6 +979,8 @@ def _doc_from_items(reader: _BatchReader, store: Store) -> dict[str, Any]:
         *(f"reason#{name}" for name in ([] if isinstance(reason_names, TypeError) else reason_names)),
         *(f"slot#{name}" for name in (listed_slots if isinstance(listed_slots, list) else [])
           if isinstance(name, str) and name),
+        *(f"{USE_PREFIX}{uid}" for uid in (listed_uses if isinstance(listed_uses, list) else [])
+          if isinstance(uid, str) and uid),
         RESOLUTION_ITEM, "redaction", "ani_trust", "masking", WEB_OFFERS_ITEM,
         MODEL_FAILOVER_ITEM, HUMAN_LEG_ITEM, MEMORY_ITEM, END_CALL_ITEM,
     ])
@@ -985,6 +1007,8 @@ def _doc_from_items(reader: _BatchReader, store: Store) -> dict[str, Any]:
     factors = meta.get("factors", {})
     slots, problems = _slots_from_store(reader.read, listed_slots,
                                         factors if isinstance(factors, Mapping) else {})
+    uses, use_problems = _uses_from_store(reader.read, listed_uses, slots,
+                                              factors if isinstance(factors, Mapping) else {})
     resolution, resolution_problems = load_slot_resolution(_section_from_store(reader.read, RESOLUTION_ITEM))
     for p in resolution_problems:
         log.error("policy slot_resolution field %s is invalid (%s)", p.field, p.message,
@@ -996,6 +1020,8 @@ def _doc_from_items(reader: _BatchReader, store: Store) -> dict[str, Any]:
         "factors": factors,
         "slots": slots,
         _SLOT_PROBLEMS_KEY: problems,
+        USES_SECTION: uses,
+        _USE_PROBLEMS_KEY: use_problems,
         RESOLUTION_ITEM: resolution.to_doc(),
         _RESOLUTION_PROBLEMS_KEY: resolution_problems,
         "tools": tools,
@@ -1019,6 +1045,38 @@ def _doc_from_items(reader: _BatchReader, store: Store) -> dict[str, Any]:
 #: Item attributes that aren't policy data: the key and the admin console's ``rev``,
 #: which the bridge ignores (a section validator would otherwise see ``rev`` as unknown).
 _STORE_ONLY_ATTRS: frozenset[str] = frozenset({"pk", REV_ATTR})
+
+
+def _uses_from_store(read: Callable[[str], Item | None], listed: Any, slots: Mapping[str, Any],
+                     factor_defs: Mapping[str, Any]) -> tuple[dict[str, Any], list[SlotPolicyError]]:
+    """The ``slotUses`` section rebuilt from ``meta.uses`` and the ``use#<id>`` items, lenient: each
+    use that can be asked, as a valid entry, and the problems, each logged at ERROR naming the item
+    and field. A use that can't be asked is left out; the front door fails closed on it. A table
+    seeded before uses existed has no ``meta.uses`` and so no uses."""
+    problems: list[SlotPolicyError] = []
+    if listed is None:
+        listed = []
+    if not isinstance(listed, list) or not all(isinstance(n, str) and n for n in listed):
+        problems.append(SlotPolicyError("meta.uses", "must be a list of use ids; ignored"))
+        listed = []
+    known: dict[str, SlotSettings] = {}
+    for name, doc in slots.items():
+        loaded, _ = load_slot(name, doc, factor_def=factor_defs.get(name))
+        if loaded is not None:
+            known[name] = loaded
+    out: dict[str, Any] = {}
+    for use_id in dict.fromkeys(listed):
+        item = _section_from_store(read, f"{USE_PREFIX}{use_id}")
+        if isinstance(item, Mapping) and not (isinstance(item.get("slot"), str) and item["slot"] in known):
+            continue  # its slot can't be loaded (already reported): no use, no second error
+        use, errors = load_use(use_id, item, slots=known)
+        problems.extend(errors)
+        if use is not None:
+            out[use_id] = use.to_doc()
+    for p in problems:
+        log.error("policy slot use field %s is invalid (%s)", p.field, p.message,
+                  extra={"decision": "slot_use_fail_closed", "field": p.field})
+    return out, problems
 
 
 def _slots_from_store(read: Callable[[str], Item | None], listed: Any, factor_defs: Mapping[str, Any]
@@ -1057,9 +1115,10 @@ def _section_from_store(read: Callable[[str], Item | None], pk: str) -> Any:
 
 
 def confirm_prompt_keys(tool: str) -> tuple[str, ...]:
-    """Catalog keys a ``deterministic`` confirmation of ``tool`` speaks."""
+    """Catalog keys a ``deterministic`` confirmation of ``tool`` speaks. The follow-up re-ask is
+    among them because the card question it closes is spoken inside the payment read-back."""
     return (f"confirm.{tool}", f"confirm.{tool}.done", "confirm.cancelled", "confirm.failed",
-            "confirm.insufficient_funds", "clarify.yes_no")
+            "confirm.insufficient_funds", "slot.followup.no_match")
 
 
 # --------------------------------------------------------------------------- Policy
@@ -1131,6 +1190,7 @@ class Policy:
                 "factors": copy.deepcopy(dict(data.factor_defs)),
                 "limits": dict(data.limits),
                 "slots": list(data.slots),
+                "uses": list(data.uses),
             }
         ]
         for n, fs in data.levels.items():
@@ -1164,6 +1224,8 @@ class Policy:
         for name, s in data.slots.items():
             items.append({"pk": f"slot#{name}", **s.to_doc()})
         items.append({"pk": RESOLUTION_ITEM, **data.slot_resolution.to_doc()})
+        for use_id, u in data.uses.items():
+            items.append({"pk": f"{USE_PREFIX}{use_id}", **u.to_doc()})
         return items
 
     # -- cache
@@ -1279,12 +1341,6 @@ class Policy:
         row = self._current().tools.get(tool)
         return row.mask if row else None
 
-    def mask_phrase_key(self, tool: str) -> str | None:
-        """Catalog key of the tool's latency-masking phrase, or ``None`` (no phrase,
-        also for an unknown tool or an invalid ``mask``)."""
-        row = self._current().tools.get(tool)
-        return row.mask_key if row else None
-
     def confirm(self, tool: str) -> str:
         """The tool's ``confirm`` mode. An unknown tool gets the built-in default."""
         row = self._current().tools.get(tool)
@@ -1296,10 +1352,6 @@ class Policy:
         if not _is_int(level) or not 0 <= level <= data.max_level:
             raise PolicyError(f"no such level {level!r} (0..{data.max_level})")
         return [] if level == 0 else list(data.levels[level])
-
-    def missing_factors(self, have: set[str] | frozenset[str], target_level: int) -> list[str]:
-        """Factors of ``target_level`` not in ``have``, in policy order."""
-        return [f for f in self.factors(target_level) if f not in have]
 
     def effective_factors(self, level: int, *, ani_counts: bool) -> list[str]:
         """What ``level`` actually needs on a call.
@@ -1337,6 +1389,19 @@ class Policy:
     def slot_resolution_problems(self) -> tuple[SlotPolicyError, ...]:
         """What the lenient table loader found wrong with ``slot_resolution`` (empty for a seed file)."""
         return self._current().slot_resolution_problems
+
+    def uses(self) -> Mapping[str, SlotUse]:
+        """Every slot use by id (``<flow>.<slot>``, ``confirm.<tool>``); empty for a table with none."""
+        return dict(self._current().uses)
+
+    def use(self, use_id: str) -> SlotUse:
+        """A slot use. ``KeyError`` for an id that isn't one."""
+        return self._current().uses[use_id]
+
+    @property
+    def use_problems(self) -> tuple[SlotPolicyError, ...]:
+        """What the lenient table loader found wrong with the use items (empty for a seed file)."""
+        return self._current().use_problems
 
     @property
     def invalid_mode_fields(self) -> frozenset[str]:
@@ -1413,8 +1478,9 @@ class Policy:
         keys.update(r.phrase_key for r in data.reasons.values())
         if data.masking.after_ms > 0:
             keys.update(MASK_GENERIC_KEYS)
+        for u in data.uses.values():
+            keys.update(u.prompts.all_keys())
         for d in data.factor_defs.values():
-            for f in ("promptKey", "labelKey"):
-                if isinstance(d.get(f), str):
-                    keys.add(d[f])
+            if isinstance(d.get("labelKey"), str):
+                keys.add(d["labelKey"])
         return keys

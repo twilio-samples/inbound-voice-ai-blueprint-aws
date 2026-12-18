@@ -117,8 +117,8 @@ def test_step_up_level1_to_3_asks_only_missing_factors(fd):
     assert env.status == "verified" and env.next == "retry_original_tool"
     assert env.tool == "authenticate" and env.forTool == "make_payment"
     assert env.data == {"level": 3}
-    assert [s.template for s in env.spoken] == ["stepup.intro", "factor.ssn4", "factor.ack",
-                                                "factor.otp", "stepup.success"]
+    assert [s.template for s in env.spoken] == ["stepup.intro", "stepup.ssn4", "factor.ack",
+                                                "stepup.otp", "stepup.success"]
     # Only the missing factors were sent, one level at a time; ZIP was never asked again.
     verifies = [e for e in fd.lam.payloads if e.get("op") == "verify"]
     assert [sorted(v["factors"]) for v in verifies] == [["zip"], ["ssn4"], ["otp"]]

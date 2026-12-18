@@ -19,9 +19,9 @@ import { checkPromptTexts } from "../lib/validate.js";
  * doesn't know, or one with no keys, shows no group.
  */
 export const OTHER_PREFIXES = [
-  "account.", "agent.", "balance.", "clarify.", "command.", "common.", "confirm.", "error.", "escalate.",
-  "escalation.", "factor.", "greeting.", "keypad.", "label.", "language.", "login.", "offer.", "option.",
-  "prompt.", "slot.", "stepup.", "tool.", "verify.",
+  "account.", "agent.", "balance.", "command.", "common.", "confirm.", "error.", "escalate.",
+  "escalation.", "factor.", "greeting.", "keyed_login.", "keypad.", "label.", "language.", "login.", "offer.", "option.",
+  "prompt.", "resolver.", "slot.", "stepup.", "tool.", "verify.",
 ];
 
 function argsLabel(args) {

@@ -207,7 +207,10 @@ def test_the_slot_modules_are_imported_with_the_handler():
     from lambdas.frontdoor import handler
 
     names = {m.__name__ for m in handler.SLOT_MODULES}
-    assert names == {f"owlbank.slots.{n}" for n in ("dialog", "generative", "grounding", "modes", "resolver")}
+    assert names == ({f"owlbank.slots.{n}"
+                      for n in ("collector", "dialog", "generative", "grounding", "modes", "resolver")}
+                     | {f"owlbank.slots.types.{n}"
+                        for n in ("registry", "digits", "phone", "yes_no", "choice", "currency", "number", "date")})
     assert names <= set(sys.modules)
 
 

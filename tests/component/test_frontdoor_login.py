@@ -267,7 +267,7 @@ def test_intent_switch_at_zip_prompt_returns_to_ai_as_interrupted(caplog):
     # ZIP isn't sensitive in the seed, so the AI gets the caller's words.
     assert env.callerUtterance == utterance
     assert h.state(sid(1)).interrupted_utterance == env.callerUtterance
-    assert [s.template for s in env.spoken] == ["factor.zip", "common.one_moment"]
+    assert [s.template for s in env.spoken] == ["login.zip", "common.one_moment"]
     # the resolver gets the caller's words unredacted, digits included.
     assert h.resolver.calls[0]["req"].utterance == utterance
     assert h.state(sid(1)).level == 0
@@ -522,8 +522,8 @@ def _old_policy(doc: dict) -> None:
 
 
 def _old_catalog(doc: dict) -> None:
-    """The prompt table before the reseed: no ``login.phone_number*`` questions."""
-    doc["entries"] = [e for e in doc["entries"] if not e["key"].startswith("login.phone_number")]
+    """The prompt table before the reseed: no ``keyed_login.phone*`` questions."""
+    doc["entries"] = [e for e in doc["entries"] if not e["key"].startswith("keyed_login.phone")]
 
 
 @pytest.mark.parametrize("edits", [{"policy_edit": _old_policy}, {"catalog_edit": _old_catalog}],

@@ -3,7 +3,8 @@
 The rig is the existing Strands one (``tests/strands_fakes.py``) with one
 scripted fake model per list entry, the real ``GuardedModel`` around each, and the fake AgentCore
 Memory where history matters. Every timed test runs on asyncio and on uvloop (the production loop);
-nothing relies on a timer firing at or after its due time.
+nothing relies on a timer firing at or after its due time. The guards read :data:`STALL_CLOCK`, which
+moves only when a fake stalls, so a fake that answers never misses the deadline on a busy machine.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from tests.strands_fakes import (
     Call,
     FakeMemoryData,
     FakeModel,
+    STALL_CLOCK,
     ScriptError,
     client_error,
     collect,
@@ -75,10 +77,12 @@ class Hang:
 
 
 class Stubborn:
-    """A scripted model call that hangs and, once cancelled, takes ``linger_s`` to wind down."""
+    """A scripted model call that hangs and, once cancelled, takes ``linger_s`` to wind down
+    (``winding`` is set when the wind-down starts)."""
 
     def __init__(self, linger_s: float) -> None:
         self.linger_s = linger_s
+        self.winding = False
 
 
 class EntryModel(FakeModel):
@@ -101,12 +105,13 @@ class EntryModel(FakeModel):
         step = self.script.pop(0)
         if isinstance(step, Stubborn):
             try:
-                await asyncio.sleep(HANG_S)
+                await STALL_CLOCK.stall(HANG_S)
             except asyncio.CancelledError:
+                step.winding = True
                 await asyncio.sleep(step.linger_s)
                 raise
         if isinstance(step, Hang):
-            await asyncio.sleep(step.seconds)
+            await STALL_CLOCK.stall(step.seconds)
             step = text_msg("too late")
         if isinstance(step, BaseException):
             raise step
@@ -141,7 +146,7 @@ def make(fakes: list[EntryModel], *, memory: FakeMemoryData | None = None, state
     return StrandsAgentClient(
         s, model_factory=lambda one, _sid: by_id[one.primary.id], gateway_tools=gateway,
         session_manager_factory=memory_factory(memory) if memory is not None else None,
-        failover_state=state or FailoverState(failover_settings(n)))
+        failover_state=state or FailoverState(failover_settings(n)), guard_clock=STALL_CLOCK)
 
 
 async def turn(client: StrandsAgentClient, text: str | None = "hello", results: Any = ()) -> list[Any]:
@@ -360,7 +365,8 @@ def test_a_throttle_on_the_last_entry_keeps_the_throttling_code(run: Any) -> Non
 def test_a_cancel_while_an_abandoned_call_winds_down_is_not_reissued(run: Any) -> None:
     """The turn is cancelled (barge-in) just after entry 0 missed its deadline, while its read is
     still winding down: the cancellation propagates, entry 1 gets no call and no sample is taken."""
-    m0, m1 = EntryModel([Stubborn(linger_s=0.5)]), EntryModel([text_msg("too late")])
+    stubborn = Stubborn(linger_s=0.5)
+    m0, m1 = EntryModel([stubborn]), EntryModel([text_msg("too late")])
     client = make([m0, m1])
     samples: list[Any] = []
     record = client.failover.record
@@ -373,9 +379,8 @@ def test_a_cancel_while_an_abandoned_call_winds_down_is_not_reissued(run: Any) -
 
     async def barge_in() -> None:
         task = asyncio.ensure_future(turn(client))
-        while not m0.calls:
-            await asyncio.sleep(0.005)
-        await asyncio.sleep(DEADLINE_S + 0.05)  # past the deadline: the guard is cleaning up
+        while not stubborn.winding:
+            await asyncio.sleep(0.005)  # past the deadline: the guard is cleaning up
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task

@@ -127,6 +127,6 @@ def test_per_mode_totals(det, assisted, gen, p_in, p_out):
             assert math.isclose(o["cost_per_1000_usd"], round(expect, 6), rel_tol=1e-9, abs_tol=1e-12)
     verdict = smb.latency_stop(summaries)
     over = [m for m, v in summaries.items()
-            if v["overall"]["latency_p90_ms"] is not None and v["overall"]["latency_p90_ms"] > 1000.0]
+            if v["overall"]["latency_p90_ms"] is not None and v["overall"]["latency_p90_ms"] > smb.LATENCY_STOP_P90_MS]
     assert verdict["over"] == over and verdict["stop"] == bool(over)
     assert (verdict["message"] or "").startswith("STOP:") == bool(over)

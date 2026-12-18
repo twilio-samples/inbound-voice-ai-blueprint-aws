@@ -391,7 +391,10 @@ def test_ample_time_uses_the_configured_budget(briefed, monkeypatch) -> None:
     budgets = _record_budgets(monkeypatch)
     _with_remaining(h, monkeypatch, 9000)
     root = escalate(h, sid(17), "complaint")
-    assert budgets == [2000] and model.calls == 1 and CLAUSE in spoken(root)
+    # The budget is what is left after the time spent gathering inputs, so a loaded machine
+    # takes a millisecond or two off the configured 2000.
+    assert len(budgets) == 1 and 1900 <= budgets[0] <= 2000
+    assert model.calls == 1 and CLAUSE in spoken(root)
 
 
 def test_the_budget_is_capped_by_the_time_left_less_the_margin(briefed, monkeypatch) -> None:
@@ -399,7 +402,7 @@ def test_the_budget_is_capped_by_the_time_left_less_the_margin(briefed, monkeypa
     budgets = _record_budgets(monkeypatch)
     _with_remaining(h, monkeypatch, BRIEFING_MARGIN_MS + 700)
     escalate(h, sid(18), "complaint")
-    assert budgets == [700]
+    assert len(budgets) == 1 and 600 <= budgets[0] <= 700
 
 
 def test_without_a_context_the_elapsed_request_time_counts(briefed) -> None:

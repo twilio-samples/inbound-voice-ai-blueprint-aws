@@ -143,11 +143,11 @@ def test_redirect_with_the_code_sent_asks_the_otp_without_a_second_send_or_ack(
     assert len(ready) == 1 and ready[0].status == "sent" and ready[0].wait_ms == 0
     assert [r.getMessage() for r in caplog.records].count("otp_send_async") == 1
     # The journal and the envelope read as before the redirect: ack, then the code prompt.
-    assert prompt_keys(fd, sid(2))[-2:] == ["factor.ack", "factor.otp"]
+    assert prompt_keys(fd, sid(2))[-2:] == ["factor.ack", "stepup.otp"]
     fd.factor(sid(2), OTP)
     assert fd.state(sid(2)).level == 3
     env = fd.pending_result(sid(2))
-    assert [s.template for s in env.spoken][1:4] == ["factor.ssn4", "factor.ack", "factor.otp"]
+    assert [s.template for s in env.spoken][1:4] == ["stepup.ssn4", "factor.ack", "stepup.otp"]
 
 
 def test_a_send_that_lands_within_the_window_is_waited_for(
@@ -224,7 +224,7 @@ def test_async_invoke_failure_falls_back_to_the_synchronous_send(fd: Harness) ->
     assert sends(fd) == ["Event", "RequestResponse"]
     assert fd.verify.sent == [(THOMAS, "sms")]
     assert_cleared(fd, sid(7))
-    assert prompt_keys(fd, sid(7))[-2:] == ["factor.ack", "factor.otp"]
+    assert prompt_keys(fd, sid(7))[-2:] == ["factor.ack", "stepup.otp"]
     fd.factor(sid(7), OTP)
     assert fd.state(sid(7)).level == 3
 

@@ -8,7 +8,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from owlbank.slots.normalize import normalize
-from owlbank.slots.validators import NO_WORDS, YES_NO_NEUTRAL, YES_WORDS, yes_no_speech
+from owlbank.slots.normalize import NO_WORDS, YES_NO_NEUTRAL, YES_WORDS, yes_no_speech
 from tests.unit.test_slots import YES_NO, FakeResolver, run
 
 LANGS = {"en": "en-US", "es": "es-US"}
@@ -34,6 +34,9 @@ LANGS = {"en": "en-US", "es": "es-US"}
     ("No, no es correcto.", "es-US", "no"),
     ("Para nada.", "es-US", "no"),
     ("No está bien.", "es-US", "no"),
+    ("Yes please, go ahead.", "en-US", "yes"),
+    ("Do it.", "en-US", "yes"),
+    ("Sí, por favor, adelante.", "es-US", "yes"),
 ])
 def test_affirmations_and_denials_skip_the_resolver(speech: str, lang: str, value: str) -> None:
     fake = FakeResolver()
@@ -46,6 +49,9 @@ def test_affirmations_and_denials_skip_the_resolver(speech: str, lang: str, valu
     ("yes no", "en-US"), ("yeah, not right", "en-US"), ("no problem", "en-US"),
     ("yes I think so", "en-US"), ("uh huh", "en-US"), ("oh well", "en-US"),
     ("sí, no es correcto", "es-US"), ("claro, para nada", "es-US"), ("sí señor mío", "es-US"),
+    ("no, actually wait, yes, do it", "en-US"), ("no, adelante", "es-US"),
+    ("¿Por qué? No.", "es-US"), ("¿Por qué no?", "es-US"), ("Why? Not that.", "en-US"),
+    ("sure, why not", "en-US"),
 ])
 def test_mixed_or_unknown_answers_are_not_deterministic(speech: str, lang: str) -> None:
     fam = lang[:2]
@@ -57,7 +63,7 @@ def test_mixed_or_unknown_answers_are_not_deterministic(speech: str, lang: str) 
 def _reference_fewest(tokens: list[str], fam: str, polarity: str) -> int | None:
     """Fewest phrases splitting ``tokens`` using only ``polarity`` phrases and neutral words."""
     phrases = {tuple(p.split()) for p in (YES_WORDS if polarity == "yes" else NO_WORDS)[fam]}
-    phrases |= {(w,) for w in YES_NO_NEUTRAL[fam]}
+    phrases |= {tuple(w.split()) for w in YES_NO_NEUTRAL[fam]}
     best: list[int | None] = [0] + [None] * len(tokens)
     for i in range(1, len(tokens) + 1):
         for j in range(i):

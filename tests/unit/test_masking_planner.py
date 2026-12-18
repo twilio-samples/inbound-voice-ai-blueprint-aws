@@ -107,6 +107,21 @@ def test_on_timer_returns_the_planners_generic_key() -> None:
         assert planner(generic_key=key).on_timer(spoken_anything=False) == key
 
 
+def test_no_acknowledgement_over_a_welcome_that_is_playing() -> None:
+    p = planner()
+    p.welcome_playing = True
+    assert p.on_timer(spoken_anything=False) is None
+    assert p.spoken_timer is False
+    p.reset()  # the next turn has no welcome
+    assert p.on_timer(spoken_anything=False) is not None
+
+
+def test_a_welcome_does_not_silence_tool_phrases() -> None:
+    p = planner()
+    p.welcome_playing = True
+    assert [s.tool for s in p.on_tool_calls(["change_address"], now=0.0)] == ["change_address"]
+
+
 def test_text_already_spoken_gives_no_phrase() -> None:
     p = planner()
     assert p.on_timer(spoken_anything=True) is None

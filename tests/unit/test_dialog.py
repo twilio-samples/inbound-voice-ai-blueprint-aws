@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
+from datetime import date
 from typing import Any
+from unittest.mock import ANY
 
 import pytest
 
@@ -22,12 +24,14 @@ from owlbank.slots.dialog import (
     GiveUp,
     IntentSwitch,
     NotAvailable,
-    ReadBackDigits,
+    ReadBack,
     Reask,
     Turn,
     decide,
 )
-from owlbank.slots.types import CollectedSlot, OptionView, Pending, Resolution, SlotDecl
+from owlbank.slots.types import CollectedSlot, OptionView, Pending, Resolution, Decl
+from owlbank.slots.types.base import TypeCtx
+from owlbank.slots.types.registry import REGISTRY
 
 KNOWN = (OptionView("red", "OwlBank Red Card", ("red",)),
          OptionView("purple", "OwlBank Purple Card", ("purple",)),
@@ -36,21 +40,26 @@ C1001 = ("red", "purple")        # two cards on file
 C1002 = ("rewards",)             # one card on file
 
 
+
+def said_digits(value: str) -> str:
+    """``value`` in the digits type's spoken form, as a read-back or acknowledgement carries it."""
+    return REGISTRY["digits"].spoken(value, "en-US", TypeCtx(lang="en-US", today=date.min))
+
 def digits(name: str, length: int, *, sensitive: bool = False, confirm: ConfirmPolicy = "when_inferred",
            max_retries: int = 2) -> SlotSettings:
-    return SlotSettings(name=name, decl=SlotDecl("digits", {"length": length}, max_retries=max_retries),
+    return SlotSettings(name=name, decl=Decl("digits", {"length": length}, max_retries=max_retries),
                         is_factor=True, sensitive=sensitive, confirm=confirm)
 
 
 def card(confirm: ConfirmPolicy = "when_inferred", max_retries: int = 2) -> SlotSettings:
     opts = [{"value": o.value} for o in KNOWN]
-    return SlotSettings(name="card", decl=SlotDecl("choice", {"options": opts}, max_retries=max_retries),
+    return SlotSettings(name="card", decl=Decl("choice", {"options": opts}, max_retries=max_retries),
                         is_factor=False, sensitive=False, flow="confirm", confirm=confirm,
                         options=tuple(OptionDef(o.value) for o in KNOWN))
 
 
 def yes_no(name: str = "confirm_payment") -> SlotSettings:
-    return SlotSettings(name=name, decl=SlotDecl("yes_no", max_retries=2), is_factor=False,
+    return SlotSettings(name=name, decl=Decl("yes_no", max_retries=2), is_factor=False,
                         sensitive=False, flow="confirm")
 
 
@@ -109,7 +118,7 @@ def test_exact_digits_from_the_model_accept_with_when_inferred() -> None:
 
 def test_model_exact_with_confirm_always_is_read_back() -> None:
     action, nxt = plain(turn(replace(ZIP, confirm="always")), res("exact", value="94105"))
-    assert action == ReadBackDigits("zip", "94105")
+    assert action == ReadBack("zip", "94105", said_digits("94105"))
     assert nxt.pending == Pending("confirm_digits", "zip", sealed_value="94105")
 
 
@@ -158,7 +167,7 @@ def test_inferred_choice_is_confirmed_even_with_confirm_never() -> None:
 def test_inferred_digits_not_sensitive_are_read_back() -> None:
     # ZIP "23456, oh, no actually it is 12345".
     action, nxt = plain(turn(ZIP), res("inferred", value="12345"))
-    assert action == ReadBackDigits("zip", "12345")
+    assert action == ReadBack("zip", "12345", said_digits("12345"))
     assert action.key == "slot.confirm_digits"
     assert nxt.pending == Pending("confirm_digits", "zip", sealed_value="12345")
     assert nxt.tries == {"zip": 1}
@@ -167,15 +176,15 @@ def test_inferred_digits_not_sensitive_are_read_back() -> None:
 def test_inferred_digits_sensitive_are_reasked_never_read_back() -> None:
     t = turn(replace(SSN4, confirm="when_inferred"))
     action, nxt = plain(t, res("inferred", value="1234"))
-    assert action == Reask("clarify.digits", "ssn4")
+    assert action == Reask("digits", "ssn4")
     assert nxt.pending is None and nxt.tries == {"ssn4": 1}
     action, _ = plain(replace(t, slot=replace(SSN4, confirm="always")), res("exact", value="1234"))
-    assert action == Reask("clarify.digits", "ssn4")
+    assert action == Reask("digits", "ssn4")
 
 
 def test_model_digits_of_the_wrong_length_are_unclear() -> None:
     action, _ = plain(turn(ZIP), res("inferred", value="1234"))
-    assert action == Reask("clarify.digits", "zip")
+    assert action == Reask("digits", "zip")
 
 
 # --------------------------------------------------------------- Asking -> Disambiguate
@@ -191,12 +200,12 @@ def test_ambiguous_choice_lists_the_candidates_only() -> None:
 
 def test_ambiguous_choice_with_a_candidate_not_on_file_is_unclear() -> None:
     action, _ = choose(turn(card()), res("ambiguous", candidates=("red", "rewards")))
-    assert action == Reask("clarify.choice", "card")
+    assert action == Reask("choice", "card")
 
 
 def test_ambiguous_digits_reask_and_never_list_candidates() -> None:
     action, nxt = plain(turn(ZIP), res("ambiguous", candidates=("12345", "54321")))
-    assert action == Reask("clarify.digits", "zip")
+    assert action == Reask("digits", "zip")
     assert nxt.pending is None
 
 
@@ -221,7 +230,7 @@ def test_known_option_not_on_file_many() -> None:
 
 def test_unknown_option_is_none() -> None:
     action, _ = choose(turn(card()), res("exact", value="platinum"))
-    assert action == Reask("clarify.choice", "card")
+    assert action == Reask("choice", "card")
 
 
 # ------------------------------------------------------------- Asking -> CorrectionDone
@@ -231,7 +240,7 @@ def test_correction_of_a_current_slot_is_applied_and_the_slot_reasked() -> None:
     # "actually the ZIP should be 94105" at the SSN prompt.
     t = turn(SSN4, collected=[collected("zip")], settings={"zip": ZIP}, tries={"zip": 0})
     action, nxt = plain(t, res("correction", target="zip", value="94105"))
-    assert action == ApplyCorrection("zip", "94105", False, then=Reask("prompt", "ssn4"))
+    assert action == ApplyCorrection("zip", "94105", False, then=Reask("prompt", "ssn4"), spoken=said_digits("94105"))
     assert action.key == "slot.corrected"
     assert nxt.tries == {"zip": 1, "ssn4": 1}           # The interrupted re-ask
     assert nxt.pending is None
@@ -246,18 +255,19 @@ def test_correction_of_a_sensitive_slot_says_corrected_sensitive() -> None:
 def test_correction_value_that_fails_is_reasked_once_for_the_target_then_resumes() -> None:
     t = turn(SSN4, collected=[collected("zip")], settings={"zip": ZIP})
     action, nxt = plain(t, res("correction", target="zip", value="123"))
-    assert action == Reask("clarify.digits", "zip")
+    assert action == Reask("digits", "zip")
     assert nxt.pending == Pending("correction_reask", "zip")
     assert nxt.tries == {"zip": 1, "ssn4": 1}
     # The reply is valid: applied, and the interrupted slot resumes without another try.
     action2, nxt2 = plain(nxt, res("exact", "speech", value="94105"))
     assert action2 == ApplyCorrection("zip", "94105", False,
-                                      then=Reask("prompt", "ssn4", consume=False))
+                                      then=Reask("prompt", "ssn4", consume=False),
+                                      spoken=said_digits("94105"))
     assert nxt2.tries == nxt.tries and nxt2.pending is None
     # The reply is the model's correction of the same slot: a model value, so inferred, and the
     # ZIP's confirm (when_inferred) reads it back first (the re-ask follows the slot's rules).
     action4, nxt4 = plain(nxt, res("correction", target="zip", value="94105"))
-    assert action4 == ReadBackDigits("zip", "94105")
+    assert action4 == ReadBack("zip", "94105", said_digits("94105"))
     assert nxt4.pending == Pending("confirm_digits", "zip", sealed_value="94105")
     assert nxt4.tries == {"zip": 2, "ssn4": 1}
     # The reply fails again: no correction, the interrupted slot resumes.
@@ -269,25 +279,25 @@ def test_correction_value_that_fails_is_reasked_once_for_the_target_then_resumes
 def test_correction_of_an_unasked_slot_is_none() -> None:
     # "the last four are 6789" before ssn4 is asked stores nothing.
     action, nxt = plain(turn(ZIP), res("correction", target="ssn4", value="6789"))
-    assert action == Reask("clarify.digits", "zip")
+    assert action == Reask("digits", "zip")
     assert nxt.tries == {"zip": 1}
 
 
 def test_correction_of_an_unknown_slot_is_none() -> None:
     action, _ = plain(turn(ZIP), res("correction", target="favourite_colour", value="12345"))
     # 12345 grounds for zip, so it is the answer (inferred -> read back).
-    assert action == ReadBackDigits("zip", "12345")
+    assert action == ReadBack("zip", "12345", said_digits("12345"))
     action, _ = plain(turn(ZIP), res("correction", target="favourite_colour", value="red"))
-    assert action == Reask("clarify.digits", "zip")
+    assert action == Reask("digits", "zip")
 
 
 def test_correction_of_an_earlier_flow_slot_reasks_then_switches() -> None:
     t = turn(SSN4, collected=[collected("zip", scope="earlier")], settings={"zip": ZIP})
     action, nxt = plain(t, res("correction", target="zip", value="94105"))
-    assert action == Reask("clarify.digits", "ssn4")
+    assert action == Reask("digits", "ssn4")
     assert nxt.earlier_strikes == 1 and nxt.tries == {"ssn4": 1}
     action2, nxt2 = plain(nxt, res("correction", target="zip", value="94105"))
-    assert action2 == IntentSwitch("earlier_correction")
+    assert action2 == IntentSwitch("earlier_correction", collected=("zip",))
     assert nxt2.tries == nxt.tries
 
 
@@ -302,7 +312,7 @@ def test_correction_of_a_verified_slot_never_verifies() -> None:
     t = turn(DOB, collected=[collected("zip", verified=True)], settings={"zip": ZIP},
              tries={"zip": 1, "dob": 0})
     action, nxt = plain(t, res("correction", target="zip", value="94105"))
-    assert action == Reask("clarify.digits", "dob")
+    assert action == Reask("digits", "dob")
     assert nxt.tries == {"zip": 1, "dob": 1}
 
 
@@ -313,7 +323,7 @@ def test_confirm_flow_correction_of_the_card_is_applied() -> None:
     # The caller named the red card (the front door checked the words: ``named``).
     t = replace(t, named=frozenset({"card"}))
     action, nxt = plain(t, res("correction", target="card", value="red"))
-    assert action == ApplyCorrection("card", "red", False, then=Reask("prompt", "confirm_payment"))
+    assert action == ApplyCorrection("card", "red", False, then=Reask("prompt", "confirm_payment"), spoken=ANY)
     assert nxt.tries == {"card": 1, "confirm_payment": 1}
 
 
@@ -321,7 +331,7 @@ def test_confirm_flow_correction_to_a_card_not_on_file_is_reasked() -> None:
     t = turn(yes_no(), collected=[collected("card", "choice")], owned=["card"],
              settings={"card": card()}, caller_options={"card": C1002})
     action, nxt = plain(t, res("correction", target="card", value="red"))
-    assert action == Reask("clarify.choice", "card")
+    assert action == Reask("choice", "card")
     assert nxt.pending == Pending("correction_reask", "card")
 
 
@@ -330,7 +340,7 @@ def test_confirm_flow_change_to_an_argument_it_does_not_own_is_an_intent_switch(
     t = turn(yes_no(), collected=[collected("card", "choice"), collected("amount")], owned=["card"],
              settings={"card": card()})
     action, _ = plain(t, res("correction", target="amount", value="30"))
-    assert action == IntentSwitch("not_owned")
+    assert action == IntentSwitch("not_owned", collected=("card", "amount"))
 
 
 # --------------------------------------------------------------- Asking -> Asking (none)
@@ -338,13 +348,13 @@ def test_confirm_flow_change_to_an_argument_it_does_not_own_is_an_intent_switch(
 
 def test_none_reasks_and_never_selects() -> None:
     action, nxt = choose(turn(card()), res("none"))
-    assert action == Reask("clarify.choice", "card")
+    assert action == Reask("choice", "card")
     assert nxt.tries == {"card": 1}
 
 
 def test_none_with_a_value_still_never_selects() -> None:
     action, _ = choose(turn(card()), res("none", value="red"))
-    assert action == Reask("clarify.choice", "card")
+    assert action == Reask("choice", "card")
 
 
 # --------------------------------------------------------------------- Asking -> AI
@@ -399,7 +409,7 @@ def test_confirm_option_deterministic_yes_accepts() -> None:
 
 def test_confirm_option_model_yes_is_unclear() -> None:
     action, nxt = choose(_confirming(), res("inferred", reply="yes"))
-    assert action == Reask("clarify.yes_no", "card")
+    assert action == Reask("slot.followup.no_match", "card")
     assert nxt.pending == _confirming().pending and nxt.tries == {"card": 2}
 
 
@@ -435,14 +445,14 @@ def test_confirm_option_y_known_not_on_file_is_not_available() -> None:
 
 def test_confirm_option_unclear_reply_repeats_the_question() -> None:
     action, nxt = choose(_confirming(), res("none"))
-    assert action == Reask("clarify.yes_no", "card")
+    assert action == Reask("slot.followup.no_match", "card")
     assert nxt.pending == _confirming().pending
 
 
 def test_a_yes_on_a_none_is_ignored() -> None:
     # Fail closed: a none never selects; the engine sends a deterministic reply as exact.
     action, _ = choose(_confirming(), res("none", "speech", reply="yes", reply_deterministic=True))
-    assert action == Reask("clarify.yes_no", "card")
+    assert action == Reask("slot.followup.no_match", "card")
 
 
 # ------------------------------------------------------------------ ConfirmDigits -> *
@@ -462,7 +472,7 @@ def test_read_back_deterministic_yes_accepts_the_pending_value() -> None:
 
 def test_read_back_model_yes_is_unclear() -> None:
     action, nxt = plain(_reading_back(), res("inferred", value="yes"))
-    assert action == Reask("clarify.yes_no", "zip")
+    assert action == Reask("slot.followup.no_match", "zip")
     assert nxt.pending == _reading_back().pending
 
 
@@ -475,7 +485,7 @@ def test_read_back_no_reasks_with_one_try() -> None:
 def test_read_back_new_value_is_a_fresh_answer() -> None:
     # "no, it's 54321": inferred -> read back again, one try.
     action, nxt = plain(_reading_back(), res("inferred", value="54321", reply="no"))
-    assert action == ReadBackDigits("zip", "54321")
+    assert action == ReadBack("zip", "54321", said_digits("54321"))
     assert nxt.tries == {"zip": 2}
     action, _ = plain(_reading_back(), res("exact", "dtmf", value="54321"))
     assert action == Accept("zip", "54321")
@@ -501,13 +511,13 @@ def test_disambiguate_one_candidate_inferred_confirms() -> None:
 
 def test_disambiguate_none_reasks() -> None:
     action, nxt = choose(_disambiguating(), res("none"))
-    assert action == Reask("clarify.choice", "card")
+    assert action == Reask("choice", "card")
     assert nxt.pending is None and nxt.tries == {"card": 2}
 
 
 def test_disambiguate_yes_is_not_an_answer() -> None:
     action, _ = choose(_disambiguating(), res("exact", "speech", reply="yes", reply_deterministic=True))
-    assert action == Reask("clarify.choice", "card")
+    assert action == Reask("choice", "card")
 
 
 # ------------------------------------------------------------------- NotAvailable -> *
@@ -526,7 +536,7 @@ def test_not_available_one_deterministic_yes_selects_the_card_on_file() -> None:
 
 def test_not_available_one_model_yes_is_unclear() -> None:
     action, _ = choose(_not_available_one(), res("inferred", reply="yes"), caller=C1002)
-    assert action == Reask("clarify.yes_no", "card")
+    assert action == Reask("slot.followup.no_match", "card")
 
 
 def test_not_available_one_no_reasks() -> None:
@@ -541,7 +551,7 @@ def test_not_available_many_reply_is_a_fresh_answer() -> None:
              tries={"card": 1})
     assert choose(t, res("exact", "alias", value="red"))[0] == Accept("card", "red")
     action, nxt = choose(t, res("none"))
-    assert action == Reask("clarify.choice", "card") and nxt.tries == {"card": 2}
+    assert action == Reask("choice", "card") and nxt.tries == {"card": 2}
 
 
 # --------------------------------------------------------------- yes_no slots
@@ -550,7 +560,7 @@ def test_not_available_many_reply_is_a_fresh_answer() -> None:
 def test_yes_no_slot_deterministic_yes_accepts_model_yes_does_not() -> None:
     t = turn(yes_no())
     assert plain(t, res("exact", "speech", value="yes"))[0] == Accept("confirm_payment", "yes")
-    assert plain(t, res("inferred", value="yes"))[0] == Reask("clarify.yes_no", "confirm_payment")
+    assert plain(t, res("inferred", value="yes"))[0] == Reask("yes_no", "confirm_payment")
     assert plain(t, res("inferred", value="no"))[0] == Accept("confirm_payment", "no")
 
 
@@ -590,7 +600,7 @@ def test_no_action_decrements_a_counter() -> None:
 def test_deterministic_mode_treats_model_kinds_as_none(r: Resolution) -> None:
     t = turn(ZIP, mode="deterministic", collected=[collected("dob")], settings={"dob": DOB})
     action, _ = plain(t, r)
-    assert action == Reask("clarify.digits", "zip")
+    assert action == Reask("digits", "zip")
 
 
 # ------------------------------------------------------------------------- Turn checks
@@ -612,7 +622,7 @@ def _zip_reask(zip_: SlotSettings = ZIP, **kw: Any) -> Turn:
     """At the SSN prompt, "actually the ZIP is wrong": the ZIP's re-ask is pending."""
     t = turn(SSN4, collected=[collected("zip")], settings={"zip": zip_}, **kw)
     action, nxt = plain(t, res("correction", target="zip", value="123"))
-    assert action == Reask("clarify.digits", "zip")
+    assert action == Reask("digits", "zip")
     return nxt
 
 
@@ -622,12 +632,12 @@ RESUME = Reask("prompt", "ssn4", consume=False)
 def test_reask_inferred_digits_are_read_back_then_a_deterministic_yes_applies() -> None:
     nxt = _zip_reask()
     action, nxt2 = plain(nxt, res("inferred", value="94105"))
-    assert action == ReadBackDigits("zip", "94105")
+    assert action == ReadBack("zip", "94105", said_digits("94105"))
     assert nxt2.pending == Pending("confirm_digits", "zip", sealed_value="94105")
     assert nxt2.tries == {"zip": 2, "ssn4": 1}          # the read-back uses one try of the ZIP
     # A deterministic yes: applied, and the SSN prompt resumes with no new try.
     action2, nxt3 = plain(nxt2, res("exact", "dtmf", reply="yes", reply_deterministic=True))
-    assert action2 == ApplyCorrection("zip", "94105", False, then=RESUME)
+    assert action2 == ApplyCorrection("zip", "94105", False, then=RESUME, spoken=said_digits("94105"))
     assert nxt3.pending is None and nxt3.tries == nxt2.tries
 
 
@@ -646,7 +656,7 @@ def test_reask_read_back_new_value_is_read_back_again() -> None:
     nxt = _zip_reask(digits("zip", 5, max_retries=3))
     _, nxt2 = plain(nxt, res("inferred", value="94105"))
     action, nxt3 = plain(nxt2, res("inferred", value="12345"))
-    assert action == ReadBackDigits("zip", "12345")
+    assert action == ReadBack("zip", "12345", said_digits("12345"))
     assert nxt3.pending == Pending("confirm_digits", "zip", sealed_value="12345")
 
 
@@ -660,7 +670,7 @@ def test_reask_read_backs_stop_at_the_targets_retries_and_resume() -> None:
 def test_reask_inferred_digits_with_confirm_never_are_applied() -> None:
     nxt = _zip_reask(digits("zip", 5, confirm="never"))
     action, _ = plain(nxt, res("inferred", value="94105"))
-    assert action == ApplyCorrection("zip", "94105", False, then=RESUME)
+    assert action == ApplyCorrection("zip", "94105", False, then=RESUME, spoken=said_digits("94105"))
 
 
 def test_reask_inferred_sensitive_digits_are_never_read_back_and_dropped() -> None:
@@ -687,7 +697,7 @@ def test_reask_inferred_card_is_confirmed_then_a_deterministic_yes_applies() -> 
     assert nxt2.pending == Pending("confirm_option", "card", option="purple")
     action2, nxt3 = choose(nxt2, res("exact", "dtmf", reply="yes", reply_deterministic=True))
     assert action2 == ApplyCorrection("card", "purple", False,
-                                      then=Reask("prompt", "confirm_payment", consume=False))
+                                      then=Reask("prompt", "confirm_payment", consume=False), spoken=ANY)
     assert nxt3.pending is None
     # A model yes selects nothing.
     action3, _ = choose(nxt2, res("inferred", reply="yes"))
@@ -697,7 +707,7 @@ def test_reask_inferred_card_is_confirmed_then_a_deterministic_yes_applies() -> 
 def test_reask_named_card_is_applied() -> None:
     action, _ = choose(_card_reask(), res("exact", "alias", value="red"))
     assert action == ApplyCorrection("card", "red", False,
-                                     then=Reask("prompt", "confirm_payment", consume=False))
+                                     then=Reask("prompt", "confirm_payment", consume=False), spoken=ANY)
 
 
 def test_reask_ambiguous_card_disambiguates_then_an_exact_name_applies() -> None:
@@ -715,7 +725,7 @@ def test_reask_card_not_on_file_asks_not_available() -> None:
     action2, _ = choose(nxt2, res("exact", "dtmf", reply="yes", reply_deterministic=True),
                         caller=C1002)
     assert action2 == ApplyCorrection("card", "rewards", False,
-                                      then=Reask("prompt", "confirm_payment", consume=False))
+                                      then=Reask("prompt", "confirm_payment", consume=False), spoken=ANY)
 
 
 def test_a_choice_correction_the_caller_did_not_name_is_confirmed_first() -> None:
@@ -728,7 +738,7 @@ def test_a_choice_correction_the_caller_did_not_name_is_confirmed_first() -> Non
     assert nxt.tries == {"card": 1, "confirm_payment": 1}
     action2, _ = choose(nxt, res("exact", "dtmf", reply="yes", reply_deterministic=True))
     assert action2 == ApplyCorrection("card", "red", False,
-                                      then=Reask("prompt", "confirm_payment", consume=False))
+                                      then=Reask("prompt", "confirm_payment", consume=False), spoken=ANY)
     action3, _ = choose(nxt, res("inferred", reply="yes"))
     assert not isinstance(action3, (Accept, ApplyCorrection))
 
@@ -772,3 +782,81 @@ def test_a_decline_on_a_slot_that_isnt_declinable_is_none() -> None:
 def test_deterministic_mode_takes_a_decline_only_from_the_keypad(source: str) -> None:
     action, _ = plain(turn(replace(ZIP, declinable=True), mode="deterministic"), res("decline", source))
     assert action != Command("decline")
+
+
+# ------------------------------------------------------------- Value read-back
+
+
+def value_slot(name: str, slot_type: str, constraints: Mapping[str, Any] | None = None, *,
+               sensitive: bool = False, confirm: ConfirmPolicy = "when_inferred") -> SlotSettings:
+    return SlotSettings(name=name, decl=Decl(slot_type, dict(constraints or {}), max_retries=2),
+                        is_factor=False, sensitive=sensitive, confirm=confirm)
+
+
+AMOUNT = value_slot("amount", "currency", {"min": "1", "max": "5000", "currency": "USD"})
+CHECKS = value_slot("checks", "number", {"min": 1, "max": 500})
+WHEN = value_slot("pay_date", "date", {"min": "2026-10-12", "max": "2027-01-31"})
+BIRTH = value_slot("birth_date", "date", sensitive=True)
+
+
+@pytest.mark.parametrize("slot,value", [(AMOUNT, "120.00"), (CHECKS, "150"), (WHEN, "2026-11-15")])
+def test_an_inferred_amount_count_or_date_is_read_back(slot: SlotSettings, value: str) -> None:
+    action, nxt = plain(turn(slot), res("inferred", value=value))
+    assert action == ReadBack(slot.name, value, ANY, "confirm_value")
+    assert action.key == "slot.readback_value"
+    assert nxt.pending == Pending("confirm_value", slot.name, sealed_value=value)
+
+
+def test_a_sensitive_date_is_reasked_never_read_back() -> None:
+    action, nxt = plain(turn(BIRTH), res("inferred", value="1980-05-01"))
+    assert action == Reask("prompt", "birth_date")
+    assert nxt.pending is None
+
+
+@pytest.mark.parametrize("reply", [res("exact", "dtmf", value="yes"), res("exact", "speech", value="yes")])
+def test_a_deterministic_yes_to_a_value_read_back_accepts_the_sealed_value(reply: Resolution) -> None:
+    t = turn(AMOUNT, pending=Pending("confirm_value", "amount", sealed_value="120.00"), tries={"amount": 1})
+    action, nxt = plain(t, reply)
+    assert action == Accept("amount", "120.00")
+    assert nxt.pending is None
+
+
+def test_a_model_yes_to_a_value_read_back_never_confirms() -> None:
+    p = Pending("confirm_value", "amount", sealed_value="120.00")
+    action, nxt = plain(turn(AMOUNT, pending=p, tries={"amount": 1}), res("exact", value="yes"))
+    assert action == Reask("slot.followup.no_match", "amount")
+    assert nxt.pending == p
+
+
+def test_a_no_to_a_value_read_back_asks_the_slot_again() -> None:
+    p = Pending("confirm_value", "amount", sealed_value="120.00")
+    action, nxt = plain(turn(AMOUNT, pending=p, tries={"amount": 1}), res("exact", "speech", value="no"))
+    assert action == Reask("prompt", "amount")
+    assert nxt.pending is None
+
+
+def test_a_new_value_in_reply_to_a_value_read_back_is_a_fresh_answer() -> None:
+    p = Pending("confirm_value", "amount", sealed_value="120.00")
+    t = turn(AMOUNT, pending=p, tries={"amount": 1})
+    assert plain(t, res("exact", "speech", value="150.00"))[0] == Accept("amount", "150.00")
+    action, nxt = plain(t, res("inferred", value="150.00"))
+    assert action == ReadBack("amount", "150.00", ANY, "confirm_value")
+    assert nxt.pending == Pending("confirm_value", "amount", sealed_value="150.00")
+
+
+def test_confirm_never_accepts_an_inferred_value_and_always_reads_back_a_model_exact() -> None:
+    never = replace(AMOUNT, confirm="never")
+    assert plain(turn(never), res("inferred", value="120.00"))[0] == Accept("amount", "120.00")
+    always = replace(AMOUNT, confirm="always")
+    assert plain(turn(always), res("exact", value="120.00"))[0] == ReadBack("amount", "120.00", ANY,
+                                                                            "confirm_value")
+    assert plain(turn(always), res("exact", "speech", value="120.00"))[0] == Accept("amount", "120.00")
+    assert plain(turn(AMOUNT), res("exact", "dtmf", value="120.00"))[0] == Accept("amount", "120.00")
+
+
+def test_a_correction_of_an_amount_says_the_new_value() -> None:
+    t = turn(CHECKS, collected=[collected("amount", "currency")], settings={"amount": AMOUNT})
+    action, _ = plain(t, res("correction", target="amount", value="200.00"))
+    assert action == ApplyCorrection("amount", "200.00", False, then=Reask("prompt", "checks"),
+                                     spoken="200 dollars", value_form=True)
+    assert action.key == "slot.corrected_value"

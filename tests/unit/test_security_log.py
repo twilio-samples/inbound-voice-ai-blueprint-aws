@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from tests.logutil import lines as lines_of
 
-import json
 import logging
 
 import pytest
@@ -21,12 +20,9 @@ def test_auth_failed_line_is_stable_json(caplog: pytest.LogCaptureFixture) -> No
     assert rec.getMessage() == "twilio_auth_failed"
     assert lines_of([rec], sl.SECURITY_LOGGER) == [{"event": "twilio_auth_failed", "component": "bridge",
                                                     "reason": "nonce"}]
-    # the stable text form is still available
-    assert json.loads(sl.auth_failed_line("bridge", "nonce")) == {
-        "event": "twilio_auth_failed", "component": "bridge", "reason": "nonce"}
     assert rec.levelno == logging.WARNING
     with pytest.raises(ValueError):
-        sl.auth_failed_line("bridge", "free text")
+        sl.auth_failed("bridge", "free text")
 
 
 @pytest.mark.parametrize("text", [

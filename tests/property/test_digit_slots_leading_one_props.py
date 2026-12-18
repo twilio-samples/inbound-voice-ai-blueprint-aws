@@ -19,14 +19,14 @@ from hypothesis import strategies as st
 
 from owlbank.policy import Policy
 from owlbank.slot_policy import SlotSettings
-from owlbank.slots import SlotDecl
+from owlbank.slots import Decl
 from owlbank.slots.engine import make_context, resolve
 
 POLICY = Policy.from_dict(json.loads(
     (Path(__file__).resolve().parents[2] / "data" / "policy.json").read_text()))
 EN_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
 #: A ten-digit slot that is not the phone slot: the phone reading must not apply to it.
-ACCOUNT10 = SlotSettings(name="account10", decl=SlotDecl(slot_type="digits", constraints={"length": 10}),
+ACCOUNT10 = SlotSettings(name="account10", decl=Decl(slot_type="digits", constraints={"length": 10}),
                          is_factor=False, sensitive=False)
 SLOTS = {"zip": POLICY.slot("zip"), "ssn4": POLICY.slot("ssn4"), "otp": POLICY.slot("otp"),
          "account10": ACCOUNT10}

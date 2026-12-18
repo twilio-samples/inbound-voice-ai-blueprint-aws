@@ -388,21 +388,28 @@ def test_list_prompts_shows_editable_and_the_protected_reason(rig) -> None:
     confirm = {p["key"]: p for p in body["prompts"]}
     assert {"confirm.make_payment", "confirm.transfer_funds.done", "confirm.cancelled"} <= set(confirm)
     assert all(p["editable"] is False and p["reason"] == "protected read-back" for p in confirm.values())
-    _, body = call(api, "GET", "/prompts", query={"prefix": "clarify."})
-    clarify = {p["key"]: p for p in body["prompts"]}
-    assert clarify["clarify.yes_no"]["editable"] is False
-    assert clarify["clarify.yes_no"]["reason"] == "protected read-back"
-    assert clarify["clarify.digits"]["editable"] is True
+    _, body = call(api, "GET", "/prompts", query={"prefix": "slot.followup."})
+    followup = {p["key"]: p for p in body["prompts"]}
+    assert followup["slot.followup.no_match"]["editable"] is False
+    assert followup["slot.followup.no_match"]["reason"] == "protected read-back"
+    _, body = call(api, "GET", "/prompts", query={"prefix": "login.zip."})
+    zipp = {p["key"]: p for p in body["prompts"]}
+    assert zipp["login.zip.no_match"]["editable"] is True
     _, body = call(api, "GET", "/prompts", query={"prefix": "agent."})
     assert body["prompts"] and all(p["editable"] is True and "reason" not in p for p in body["prompts"])
     _, body = call(api, "GET", "/prompts", query={"prefix": "mask."})
     assert all(p["editable"] is True for p in body["prompts"])
+    _, body = call(api, "GET", "/prompts", query={"prefix": "resolver."})
+    resolver = {p["key"]: p for p in body["prompts"]}
+    assert {"resolver.language_notes", "resolver.examples.digits"} <= set(resolver)
+    assert all(p["editable"] is False and p["reason"].startswith("resolver text") for p in resolver.values())
 
 
 @pytest.mark.parametrize("key", [
     "confirm.make_payment", "confirm.make_payment.done", "confirm.transfer_funds",
     "confirm.transfer_funds.done", "confirm.cancelled", "confirm.failed",
-    "confirm.insufficient_funds", "clarify.yes_no", "confirm.not_yet_a_key",
+    "confirm.insufficient_funds", "slot.followup.no_match", "confirm.not_yet_a_key",
+    "resolver.language_notes", "resolver.examples.phone",
 ])
 def test_put_protected_prompt_is_403_with_no_write_and_no_audit(rig, key) -> None:
     api, store, _ = rig

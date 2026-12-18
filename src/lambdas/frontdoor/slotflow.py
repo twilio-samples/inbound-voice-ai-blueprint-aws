@@ -1,22 +1,30 @@
-"""Slot answers in the front door: resolve, decide, execute.
+"""Slot answers in the front door: snapshot, collect, execute.
 
-For every answer of ``login``, ``stepup`` and the confirm flow's ``yes_no``:
+For every answer of ``login``, ``stepup`` (and the keyed-in phone of a login):
 
-1. **The mode** is the one frozen at flow start (``flow["modes"]``) restricted by the
-   running ceiling (``FrontDoorConfig.slot_mode_ceiling``). ``deterministic`` passes no
-   resolver to the engine, so Bedrock is never touched; neither does a keypad-only
-   slot, whose follow-ups are keypad menus.
-2. **The context** (:class:`~owlbank.slots.ResolveContext`) is built from the session: the question
-   as the caller heard it, the names, types and labels of the slots collected on the call (never
-   their values), the pending follow-up question and the budget.
-3. :func:`~owlbank.slots.resolve` grounds whatever the resolver proposes; a digit value is grounded
-   before :func:`~owlbank.slots.decide` sees it. Keypad reminders stay here, before
-   ``decide``.
-4. :func:`~owlbank.slots.decide` gives the action and the next dialog state (tries, the pending
-   question with its value sealed, the earlier-flow strikes), saved in the session.
-5. :meth:`SlotFlow.execute` runs the action over the front door's ``_verify``, ``_reprompt``,
+1. **The snapshot** (:class:`~owlbank.slots.collector.FlowSnapshot`) is built from the session:
+   names, flags and counts of the slots collected on the call, never a held value; only the
+   pending follow-up's value is unsealed, because the caller is answering it. **The view**
+   (:class:`~owlbank.slots.collector.CollectView`) carries what the front door renders: the question
+   as the caller heard it, labels, option names, the policy.
+2. :func:`~owlbank.slots.collector.collect` resolves, grounds and decides the answer in the mode
+   frozen at flow start (``flow["modes"]``) restricted by the running ceiling
+   (``FrontDoorConfig.slot_mode_ceiling``): ``deterministic``, or a keypad-only slot, gets no
+   resolver, so Bedrock is never touched. It returns the action, the state change and the log
+   fields.
+3. :meth:`SlotFlow._take` registers the sensitive values said in this turn first, then saves the
+   dialog state (tries, the pending question with its value sealed, the earlier-flow strikes,
+   the repeats) in the session; the log line and journal event follow.
+4. :meth:`SlotFlow.execute` runs the action over the front door's ``_verify``, ``_reprompt``,
    ``_retry``, ``_off_script`` and ``_give_up``. Every follow-up Gather uses the asked slot's
    settings (``keypad_only``, ``barge_in`` with Path B).
+
+The confirm flow's answers (the read-back's ``yes_no`` and the card) go through the same
+:func:`~owlbank.slots.collector.collect` and :meth:`SlotFlow.execute`, with the confirm flow's own
+actions: :class:`Execute` (a deterministic yes, the tool runs), :class:`Cancel`,
+:class:`ConfirmInterrupted` (back to the AI with the caller's words) and :class:`Resume` (the
+read-back again). Every action type has a handler in each flow's table (:data:`FACTOR_HANDLERS`,
+:data:`CONFIRM_HANDLERS`); one the collector never gives a flow is an error there, never a tool run.
 
 **Corrections.** ``decide`` gives
 :class:`ApplyCorrection` only for a slot collected in this flow, not yet sent to the auth service,
@@ -29,9 +37,10 @@ door never re-runs an API call because an earlier value changed. In ``login`` an
 such a value lives in one place, ``flow["held"]`` (``_verify`` holds it, sealed), and the
 correction replaces it there, sealed again. A sensitive value goes through
 ``sensitive.remember``; the old one stays registered. The caller then hears ``slot.corrected``
-(the digits) or ``slot.corrected_sensitive`` (the label, never a value) and the interrupted
+(the digits, an option's name), ``slot.corrected_value`` (a currency, number or date value in its
+type's spoken form) or ``slot.corrected_sensitive`` (the label, never a value) and the interrupted
 slot's question. A correction whose value fails is re-asked once for the corrected slot
-(``correction_reask``: the corrected slot's ``clarify.*`` and Gather), and then the
+(``correction_reask``: the corrected slot's no-match prompt and Gather), and then the
 interrupted slot resumes. A correction of a slot already sent to the auth service, or of an
 earlier flow's slot, is re-asked and twice is an intent switch: it never calls
 ``verify`` and changes no level, attempt, step-up or risk counter. No value is ever stored
@@ -63,25 +72,41 @@ never the text. The response holding an accepted text is parsed as XML once befo
 returned (:meth:`FrontDoor._reprompt`); if it doesn't parse, the template is spoken instead, with
 ``generative_fallback`` ``reason: twiml_invalid`` at ERROR. The ``prompt``
 journal event of a generated text has ``generated: true``. Repeats of a pending question,
-digit read-backs, re-asks and every other sentence are catalog templates.
+digit and value read-backs, re-asks and every other sentence are catalog templates.
+
+**Read-back.** :class:`ReadBack` carries the value in its type's spoken form
+(:meth:`~owlbank.slots.types.base.SlotType.spoken`): digits one by one (``slot.confirm_digits``),
+an inferred currency, number or date value in words (``slot.readback_value``). Both are answered
+as yes/no (``confirm_digits``, ``confirm_value``, the value sealed in the pending question). A
+sensitive value is never read back (the dialog re-asks it).
 
 **The card question**. ``prompt.card`` names the caller's cards (``{options}``: each
 spoken name with "your", joined like ``slot.disambiguate``), in policy order. Every question that
 lists options records the order it read them, for ordinals ("the second one"): a pending
 follow-up in ``Pending.listed`` (a disambiguation's candidates, not available with several cards),
-and a question with no follow-up pending (``prompt.card``, the clarify that lists the cards) in
+and a question with no follow-up pending (``prompt.card``, the re-ask that lists the cards) in
 ``flow["listed"]``, which the next answer reads once. A generated question's order isn't known, so
 it lists nothing (no ordinal; fail safe).
 
-**Early finish**. A choice question's partial result that :func:`early_choice` finds
-complete is claimed by the front door; the redirect carries the option value as
+**Early finish**. A choice question's partial result that
+:func:`~owlbank.slots.collector.collect_partial` finds complete is claimed by the front door (with a
+read-only snapshot, :meth:`SlotFlow.partial_snapshot`); the redirect carries the option value as
 :data:`EARLY_VALUE`, and the answer is ``match: exact, source: early`` with no parse or model call.
 
 Logs and journal: one ``factor_answer`` log line and one ``slot_resolution`` journal event per
 answer: names, modes, match, source, the model outcome, the try count and, for a
 non-sensitive slot only, the value (in the log line, only for a slot that isn't a login factor
 either). Never the caller's words or the resolver's text. The
-``factor_answer`` line is written when the request ends, with its ``timings_ms``. An applied
+``factor_answer`` line is written when the request ends, with its ``timings_ms``, and right after it
+the answer's ``slot_trace`` line: the structural troubleshooting trace (the deciding stage, the
+model's kind, the value's shape, the grounding reason, the final action, the resolver's latency,
+tokens and system-text hash), every field of the collector's trace part as it comes, so a field
+added there needs no change here. Names, codes, counts, durations and hashes only. The one
+exception is debug content (``FrontDoorConfig.slot_debug``, stage ``dev`` only): then a resolver
+call's ``slot_trace`` line also carries the resolution's request, the caller's words and the model's
+reply, unredacted except for the log handler's scrubs, marked ``debug: true``. That writer is the only
+reader of :attr:`Resolution.debug`; the journal, envelope, task attributes and agent never get it,
+and the collector is asked for it only when the setting is on. An applied
 correction writes its own ``slot_resolution`` for the slot it changed (``correction: true``,
 ``correction_of`` = the slot being asked), so the original answer's event and the correction's are
 both in the journal.
@@ -99,45 +124,49 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVar
 from owlbank import obs
 from owlbank.pii import ON_FAILURE_WITHHOLD, SURFACE_SPEECH_LOG
 from owlbank.sensitive import placeholder_text
-from owlbank.slot_policy import Mode, SlotSettings, gather_input, is_mode
-from owlbank.slots import (
-    CollectedSlot,
-    OptionView,
-    Pending,
-    Resolution,
-    ResolveContext,
-    Resolver,
-    ResolverOutput,
-    ResolverRequest,
-    generative,
-    grounding,
-    make_context,
-    normalize,
-    resolve,
-    slot_options,
-)
-from owlbank.slots.dialog import (
+from owlbank.slot_policy import AskKind, Mode, SlotSettings, gather_input, prompt_for
+from owlbank.slots import collector
+from owlbank.slots.collector import (
     Accept,
     Action,
+    Answer,
     ApplyCorrection,
+    Cancel,
+    CollectedRef,
+    CollectedSlot,
+    CollectView,
     Command,
+    ConfirmInterrupted,
     ConfirmOption,
     Disambiguate,
+    Execute,
+    FlowSnapshot,
     GiveUp,
     IntentSwitch,
+    KeypadReminder,
     NotAvailable,
-    ReadBackDigits,
+    OptionView,
+    Pending,
+    ReadBack,
     Reask,
-    Turn,
-    decide,
+    Repeat,
+    Resolution,
+    ResolverOutput,
+    ResolverTexts,
+    Resume,
+    SlotLogFields,
+    SlotPolicyView,
+    Step,
+    catalog_texts,
+    choice_option_values,
+    freeze,
+    generative,
+    lang_family,
+    slot_flows,
 )
-from owlbank.slots.modes import freeze, restrict, slot_flows
-from owlbank.slots.normalize import lang_family
 from owlbank.telemetry import frontdoor as telemetry
 from owlbank.token_seal import UnsealError
 from owlbank.tools_contract import CARD_SLOT, PHONE_SLOT
-
-from .speech import digits_words
 
 if TYPE_CHECKING:
     from owlbank.callstate import CallState
@@ -152,7 +181,11 @@ log = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
 #: Follow-up questions answered with yes or no; their Gather is a yes/no Gather of the asked slot.
-_YES_NO_FOLLOW_UPS = frozenset({"confirm_digits", "confirm_option", "not_available_one"})
+_YES_NO_FOLLOW_UPS = frozenset({"confirm_digits", "confirm_value", "confirm_option",
+                                "not_available_one"})
+#: Follow-up questions that read a value back: the resolver gets the slot's prompt instead, so the
+#: value isn't sent to the model again.
+_READ_BACKS = frozenset({"confirm_digits", "confirm_value"})
 #: Follow-up questions that list options: their order is ``Pending.listed``, and their
 #: Gather may finish early.
 LISTING_KINDS = frozenset({"disambiguate", "not_available_many"})
@@ -162,10 +195,6 @@ EARLY_VALUE = "OwlBankEarlyValue"
 #: The possessive before each of the caller's cards in ``prompt.card``, per language family;
 #: another language reads the names alone.
 _YOUR = {"en": "your", "es": "su"}
-#: ``slot_resolution.asked`` per pending kind.
-_ASKED = {"confirm_digits": "confirm_digits", "confirm_option": "confirm_option",
-          "disambiguate": "disambiguate", "not_available_one": "not_available",
-          "not_available_many": "not_available"}
 
 
 # ------------------------------------------------------------------------- flow state
@@ -191,21 +220,6 @@ def start_flow(fd: FrontDoor, sess: Session, kind: str, **fields: Any) -> dict[s
 _KEPT = "\ue000"
 
 
-def hide_interrupted(res: Resolution, *, asked: SlotSettings,
-                     answered: SlotSettings) -> Resolution:
-    """``res`` with its ``utterance_for_ai`` also placeholdered for ``asked`` when the caller is
-    answering another slot (a correction's re-ask or follow-up) while a sensitive slot is
-    asked (9.2(a)). The engine builds the text for the slot it resolves, so a
-    non-sensitive re-ask keeps the caller's words as transcribed; but the interrupted sensitive
-    slot is still being asked, its value isn't known yet (no exact-value scrub, 9.2(b)), and the
-    caller may well say it ("yes my last four are 1234"). Every number run that could hold it is
-    replaced, single digits too, whatever the resolver labelled the turn (fail closed): this text is what the speech
-    log, the agent and its call log get. A turn that answers ``asked`` itself is unchanged."""
-    if (not asked.sensitive or answered.name == asked.name
-            or res.utterance_for_ai is None):
-        return res
-    return replace(res, utterance_for_ai=placeholder_text(res.utterance_for_ai, asked, None, every_run=True))
-
 
 def tries_of(flow: Mapping[str, Any], name: str) -> int:
     raw = flow.get("tries")
@@ -220,24 +234,6 @@ def set_tries(flow: dict[str, Any], name: str, n: int) -> None:
     flow["tries"] = tries
 
 
-def mode_doc(flow: Mapping[str, Any], name: str) -> dict[str, Any]:
-    """The slot's frozen decision. A slot the flow didn't freeze (it can't be asked in this
-    flow) runs ``deterministic`` (fail closed)."""
-    modes = flow.get("modes")
-    doc = modes.get(name) if isinstance(modes, Mapping) else None
-    if isinstance(doc, Mapping) and is_mode(doc.get("effective")):
-        return dict(doc)
-    obs.emit(log, logging.WARNING, "slot_mode_not_frozen", slot=name, decision="deterministic")
-    return {"configured": "deterministic", "source": "invalid", "ceiling": "deterministic",
-            "effective": "deterministic", "capped": None}
-
-
-def mode_now(fd: FrontDoor, flow: Mapping[str, Any], name: str) -> tuple[Mode, dict[str, Any]]:
-    """The mode for this answer: the frozen effective mode restricted by the running ceiling
-    ."""
-    doc = mode_doc(flow, name)
-    return restrict(doc["effective"], fd.cfg.slot_mode_ceiling), doc
-
 
 def api_calls(flow: Mapping[str, Any] | None) -> int:
     """``flow["api_calls"]``: the API calls the front door has made in the flow."""
@@ -250,7 +246,7 @@ def _at_api_call(row: Mapping[str, Any]) -> int | None:
     return int(n) if isinstance(n, int) and not isinstance(n, bool) else None
 
 
-def collect(sess: Session, name: str, slot_type: str, *, verified: bool) -> None:
+def record_collected(sess: Session, name: str, slot_type: str, *, verified: bool) -> None:
     """Record that ``name`` was collected in the current flow (``verified``: sent to the auth
     service), with the flow's API-call count (``at_api_call``). A slot collected
     again in the same flow keeps its first count and its ``verified`` (fail safe: collecting it
@@ -266,42 +262,12 @@ def collect(sess: Session, name: str, slot_type: str, *, verified: bool) -> None
     sess.collected = rows
 
 
-def fresh(sess: Session, name: str) -> bool:
-    """18.6: ``name`` was collected in the current flow and no API call has happened in the flow
-    since (its ``at_api_call`` equals ``flow["api_calls"]``). A row without a count isn't fresh
-    (fail safe)."""
-    if sess.flow is None:
-        return False
-    seq = int(sess.flow.get("seq", sess.flow_seq))
-    row = next((r for r in sess.collected if r.get("name") == name), None)
-    return (row is not None and int(row.get("flow_seq", -1)) == seq
-            and _at_api_call(row) == api_calls(sess.flow))
-
-
-def _prompt_key(slot: SlotSettings, keypad_only: bool, catalog: Any, lang: str,
-                base: str | None = None) -> str:
-    """The key of the slot's own question: its ``.keypad`` twin when the slot is effectively
-    keypad-only (``gather_input``) and the twin exists in ``lang``, else the base key (the slot's
-    ``prompt_key``, ``factor.<name>``, or ``base``)."""
-    key = base or slot.decl.prompt_key or f"factor.{slot.name}"
+def _prompt_key(keypad_only: bool, catalog: Any, lang: str, key: str) -> str:
+    """``key`` as asked: its ``.keypad`` twin when the slot is effectively keypad-only
+    (``gather_input``) and the twin exists in ``lang``, else ``key``."""
     twin = f"{key}.keypad"
     return twin if keypad_only and catalog.has(twin, lang) else key
 
-
-class _Tap:
-    """The front door's resolver for one answer: keeps the output, so the generative wording
-    (``say``, ``say_lang``) reaches :meth:`SlotFlow.wording` (the engine's resolution doesn't
-    carry it). Exactly one call per answer; nothing is called again on a fallback."""
-
-    def __init__(self, inner: Resolver) -> None:
-        self._inner = inner
-        self.output: ResolverOutput | None = None
-
-    def resolve(self, req: ResolverRequest, *, budget_ms: int, generative: bool,
-                flow: str | None = None) -> ResolverOutput:
-        out = self._inner.resolve(req, budget_ms=budget_ms, generative=generative, flow=flow)
-        self.output = out
-        return out
 
 
 def _confidence(params: Mapping[str, str]) -> float | None:
@@ -325,8 +291,12 @@ class SlotFlow:
 
     def __init__(self, fd: FrontDoor) -> None:
         self.fd = fd
-        #: ``factor_answer`` lines of the request in progress, written by :meth:`flush_answers`.
-        self._answers: list[dict[str, Any]] = []
+        #: ``factor_answer`` lines of the request in progress, each with its ``slot_trace`` line,
+        #: written by :meth:`flush_answers`.
+        self._answers: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        #: The resolver's catalog text per language, with the key it was read for (see
+        #: :meth:`resolver_texts`).
+        self._texts: dict[str, tuple[tuple[object, ...], ResolverTexts]] = {}
 
     def api_call(self, sess: Session, op: Callable[[], _T]) -> _T:
         """Run ``op``, an API call the front door makes (auth, bank tools or any other), counting it
@@ -339,49 +309,147 @@ class SlotFlow:
 
     def flush_answers(self, timings_ms: Mapping[str, int]) -> None:
         """Write the request's ``factor_answer`` lines with its ``timings_ms`` (18.12; names and
-        whole milliseconds only)."""
+        whole milliseconds only), each followed by its ``slot_trace`` line."""
         lines, self._answers = self._answers, []
-        for fields in lines:
+        for fields, trace in lines:
             obs.emit(log, logging.INFO, "factor_answer", **fields, timings_ms=dict(timings_ms))
+            obs.emit(log, logging.INFO, "slot_trace", **trace)
             if telemetry.installed():  # the same fields on the webhook span
                 span_fields = {k: v for k, v in fields.items() if k not in ("value", "speech", "call_sid")}
                 span_fields.update({f"timing.{name}_ms": ms for name, ms in timings_ms.items()})
                 telemetry.add_fields(**span_fields)   # never the value or speech
 
-    # -- context
 
-    def collected(self, sess: Session, lang: str) -> tuple[CollectedSlot, ...]:
-        """The collected slots, ``current`` in this flow, else ``earlier`` (no values). A
-        current slot collected before the flow's last API call is given as ``verified``, so
-        ``decide`` handles a correction of it as for a finished flow's slot; the resolver
-        never sees ``verified``. A choice slot carries its options in ``lang`` and the caller's
-        options among them (:meth:`caller_views`: the card in the confirm flow lists the cards on
-        file), so a correction of it can be resolved; never the option chosen."""
-        fd = self.fd
+    # -- what the collector sees
+
+    def refs(self, sess: Session) -> tuple[CollectedRef, ...]:
+        """The collected slots as names and flags (no values): ``current`` in this flow, else
+        ``earlier``; ``held`` when ``_verify`` holds the value, sealed, in the flow."""
         seq = int((sess.flow or {}).get("seq", sess.flow_seq))
-        out: list[CollectedSlot] = []
+        held = (sess.flow or {}).get("held")
+        out: list[CollectedRef] = []
         for row in sess.collected:
             name = row.get("name")
             if not isinstance(name, str):
                 continue
-            try:
-                s = fd.d.policy.slot(name)
-            except KeyError:
-                continue
-            key = s.decl.label_key
-            label = fd.d.catalog.text(key, lang) if key and key in fd.d.catalog.keys else name
             scope: Literal["current", "earlier"] = (
                 "current" if int(row.get("flow_seq", -1)) == seq else "earlier")
-            locked = scope == "current" and not fresh(sess, name)
-            options: tuple[OptionView, ...] = ()
-            caller: tuple[str, ...] = ()
-            if s.decl.slot_type == "choice" and s.options:
-                options = self.option_views(s, lang)
-                caller = tuple(v.value for v in self.caller_views(sess, s, lang))
-            out.append(CollectedSlot(name=name, slot_type=s.decl.slot_type, label=label,
-                                     scope=scope, verified=bool(row.get("verified")) or locked,
-                                     options=options, caller_options=caller))
+            out.append(CollectedRef(name=name, slot_type=str(row.get("slot_type") or ""),
+                                    scope=scope, at_api_call=_at_api_call(row),
+                                    verified=bool(row.get("verified")),
+                                    held=isinstance(held, Mapping) and name in held))
         return tuple(out)
+
+    def collected(self, sess: Session, lang: str) -> tuple[CollectedSlot, ...]:
+        """The collected slots as the resolver sees them: names, labels and options in ``lang``,
+        never a value (:func:`~owlbank.slots.collector.collected_slots`)."""
+        return collector.collected_slots(self.refs(sess), api_calls(sess.flow),
+                                         self.view(sess, lang, question=""),
+                                         self._caller_options(sess))
+
+    def _caller_options(self, sess: Session) -> dict[str, tuple[str, ...]]:
+        """The caller's own options per choice slot: the card's in the confirm flow."""
+        if (sess.flow or {}).get("kind") == "confirm":
+            return {CARD_SLOT: self.caller_cards(sess)}
+        return {}
+
+    def snapshot(self, st: CallState, sess: Session, slot: str, *,
+                 owned: frozenset[str] = frozenset()) -> FlowSnapshot:
+        """The flow as the collector sees it for an answer to ``slot``: names, flags and counts, and
+        the pending follow-up with its value unsealed (the caller is answering it). The order a
+        question with nothing pending listed options in is read once, here."""
+        flow = sess.flow if sess.flow is not None else {}
+        return self._snapshot(sess, slot, owned=owned, listed=flow.pop("listed", None),
+                              pending=self.pending(st, flow))
+
+    def partial_snapshot(self, sess: Session, slot: str) -> FlowSnapshot:
+        """The flow as a partial result for ``slot`` sees it: as :meth:`snapshot`, but read-only, so
+        the order a question listed options in stays for the final answer, and with the pending
+        follow-up's value left sealed, since a partial is never answered with it."""
+        flow = sess.flow if sess.flow is not None else {}
+        raw = flow.get("pending")
+        # With a follow-up pending only its own order counts; an unreadable one lists nothing.
+        return self._snapshot(sess, slot, listed=None if isinstance(raw, Mapping) else flow.get("listed"),
+                              pending=_pending_of(raw, None))
+
+    def _snapshot(self, sess: Session, slot: str, *, listed: object, pending: Pending | None,
+                  owned: frozenset[str] = frozenset()) -> FlowSnapshot:
+        flow = sess.flow if sess.flow is not None else {}
+        kind = flow.get("kind")
+        kind = kind if isinstance(kind, str) else ""
+        rec = listed
+        listed_by: dict[str, tuple[str, ...]] = {}
+        if isinstance(rec, Mapping) and isinstance(rec.get("slot"), str):
+            values = _valid_listed(rec.get("values"))
+            if values:
+                listed_by[rec["slot"]] = values
+        raw_tries = flow.get("tries")
+        tries = ({k: int(v) for k, v in raw_tries.items() if isinstance(k, str)}
+                 if isinstance(raw_tries, Mapping) else {})
+        strikes = flow.get("earlier_strikes", 0)
+        modes = flow.get("modes")
+        raw_tool = flow.get("tool")
+        tool = raw_tool if isinstance(raw_tool, str) else None
+        return FlowSnapshot(
+            flow=kind, slot=slot,
+            use=(collector.resolve_use(self.fd.d.policy.uses(), kind, slot, tool)
+                 or collector.use_id(kind, slot)),
+            collected=self.refs(sess), api_calls=api_calls(flow), tries=tries,
+            earlier_strikes=int(strikes) if isinstance(strikes, (int, float)) else 0,
+            pending=pending, owned=owned,
+            caller_options=self._caller_options(sess),
+            repeats=int(flow.get("repeats", 0) or 0),
+            modes=dict(modes) if isinstance(modes, Mapping) else {}, listed=listed_by, tool=tool)
+
+    def resolver_texts(self, lang: str, today: date, settings: tuple[SlotSettings, ...]) -> ResolverTexts:
+        """The resolver's catalog text for ``lang``, read again only when what it depends on changes:
+        the catalog instance or its :attr:`~owlbank.catalog.PromptCatalog.generation`, the day (date
+        examples are checked against it) and the policy's choice options. A problem is logged once
+        per read, by catalog key and index, never with the text."""
+        cat = self.fd.d.catalog
+        options = choice_option_values(settings)
+        key: tuple[object, ...] = (cat, cat.generation, today, options)
+        hit = self._texts.get(lang)
+        if hit is not None and hit[0] == key:
+            return hit[1]
+        texts, problems = catalog_texts(cat, lang, today=today, choice_options=options)
+        for problem in problems:   # catalog keys and indexes only, never the text
+            obs.emit(log, logging.ERROR, "resolver_text_invalid", problem=problem)
+        self._texts[lang] = (key, texts)
+        return texts
+
+    def view(self, sess: Session, lang: str, *, question: str) -> CollectView:
+        """What the collector reads that the front door renders: the question as the caller heard
+        it, catalog texts by key, each choice slot's options in ``lang``, the policy."""
+        from .app import MAX_REPEATS
+
+        fd = self.fd
+        cat = fd.d.catalog
+        policy = fd.d.policy
+        settings = {n: policy.slot(n) for n in policy.slots()}
+        keys = {k for s in settings.values()
+                for k in [s.decl.label_key, *(o["label_key"] for o in s.decl.options())] if k}
+        today = date.fromtimestamp(fd._now())
+        texts = self.resolver_texts(lang, today, tuple(settings.values()))
+        return CollectView(
+            question_text=question,
+            labels={k: cat.text(k, lang) for k in keys if k in cat.keys},
+            option_views={n: self.option_views(s, lang) for n, s in settings.items()
+                          if collector.lists_options(s)},
+            command_words=cat.commands(lang), today=today, resolver_texts=texts,
+            budget_ms=policy.slot_resolution.resolver_budget_ms,
+            policy=SlotPolicyView(settings=settings, ceiling=fd.cfg.slot_mode_ceiling,
+                                  accept_spoken_factors=fd.cfg.accept_spoken_factors,
+                                  max_repeats=MAX_REPEATS, uses=policy.uses()),
+            debug=fd.cfg.slot_debug)
+
+    @staticmethod
+    def answer(req: http.TwilioRequest, lang: str) -> Answer:
+        p = req.params
+        return Answer(digits=p.get("Digits") or None, speech=p.get("SpeechResult") or None,
+                      confidence=_confidence(p), lang=lang,
+                      finished_on_key=p.get("FinishedOnKey") == "#",
+                      early_value=p.get(EARLY_VALUE) if EARLY_VALUE in p else None)
 
     def option_views(self, slot: SlotSettings, lang: str) -> tuple[OptionView, ...]:
         """A choice slot's policy options in ``lang``: catalog spoken name, aliases."""
@@ -391,53 +459,15 @@ class SlotFlow:
             key = f"option.{slot.name}.{o.value}"
             name = cat.text(key, lang) if key in cat.keys else o.value
             aliases = o.aliases.get(lang) or o.aliases.get(lang.split("-")[0]) or ()
-            out.append(OptionView(value=o.value, name=name, aliases=tuple(aliases)))
+            out.append(OptionView(value=o.value, name=name, aliases=tuple(aliases), dtmf=o.dtmf))
         return tuple(out)
-
-    def caller_views(self, sess: Session, slot: SlotSettings, lang: str) -> tuple[OptionView, ...]:
-        """The caller's options as views (the card in the confirm flow: the cards on file)."""
-        views = self.option_views(slot, lang)
-        listed = self.listed(sess, slot)
-        return views if listed is None else tuple(v for v in views if v.value in listed)
-
-    @staticmethod
-    def listed_now(flow: Mapping[str, Any], slot: SlotSettings) -> tuple[str, ...]:
-        """The order the question being answered read ``slot``'s options in: the pending
-        follow-up's ``listed``, else ``flow["listed"]`` (a question with nothing pending). Empty
-        when it listed nothing, or the record is unreadable (fail safe: no ordinal)."""
-        raw = flow.get("pending")
-        if isinstance(raw, Mapping):
-            return _valid_listed(raw.get("listed") if raw.get("slot") == slot.name else None)
-        return _valid_listed(_record_values(flow, slot))
-
-    def context(self, slot: SlotSettings, lang: str, *, question: str, pending: Pending | None,
-                collected: tuple[CollectedSlot, ...],
-                caller: Sequence[str] | None = None) -> ResolveContext:
-        """``caller``: a choice slot's caller's options (the card: the cards on file); ``None``
-        means every known option."""
-        fd = self.fd
-        decl = slot.decl
-        keys = [k for k in [decl.label_key, *(o["label_key"] for o in decl.options())] if k]
-        labels = {k: fd.d.catalog.text(k, lang) for k in keys if k in fd.d.catalog.keys}
-        known = self.option_views(slot, lang)
-        return make_context(question_text=question, labels=labels, commands=fd.d.catalog.commands(lang),
-                            known_options=known, caller_options=caller, collected=collected,
-                            pending=pending,
-                            budget_ms=fd.d.policy.slot_resolution.resolver_budget_ms)
-
-    def settings(self, collected: tuple[CollectedSlot, ...]) -> dict[str, SlotSettings]:
-        out = {}
-        for c in collected:
-            try:
-                out[c.name] = self.fd.d.policy.slot(c.name)
-            except KeyError:
-                continue
-        return out
 
     # -- pending (sealed value)
 
-    def pending(self, st: CallState, flow: Mapping[str, Any], slot: SlotSettings,
-                collected: tuple[CollectedSlot, ...] = ()) -> Pending | None:
+    def pending(self, st: CallState, flow: Mapping[str, Any]) -> Pending | None:
+        """The stored follow-up question with its value unsealed, as stored; whether it still
+        applies is the collector's decision (:func:`~owlbank.slots.collector.effective_pending`).
+        An unreadable one is dropped (fail safe)."""
         raw = flow.get("pending")
         if not isinstance(raw, Mapping):
             return None
@@ -445,23 +475,11 @@ class SlotFlow:
             sealed = raw.get("sealed_value")
             value = (self.fd.d.sealer.unseal(sealed, call_sid=st.call_sid)
                      if isinstance(sealed, str) else None)
-            p = Pending(kind=raw["kind"], slot=str(raw["slot"]), option=raw.get("option"),
-                        candidates=tuple(raw.get("candidates") or ()), sealed_value=value,
-                        listed=tuple(raw.get("listed") or ()))
+            return _pending_of(raw, value, strict=True)
         except (KeyError, TypeError, ValueError, UnsealError) as exc:
             obs.log_caught(log, "pending question unreadable", exc, operation="load_pending",
                            decision="asked_again")
             return None
-        if p.slot != slot.name:
-            # The corrected slot's re-ask or a follow-up of it (its read-back, an option
-            # question): only for another slot still correctable in this flow; anything
-            # else is dropped and the slot being asked is answered (fail safe).
-            row = next((c for c in collected if c.name == p.slot), None)
-            ok = row is not None and row.scope == "current" and not row.verified
-            return p if ok else None
-        if p.kind == "correction_reask":
-            return None
-        return p
 
     def store_pending(self, st: CallState, p: Pending | None) -> dict[str, Any] | None:
         if p is None:
@@ -476,163 +494,45 @@ class SlotFlow:
 
     # -- one answer
 
-    def _resolve(self, req: http.TwilioRequest, st: CallState, sess: Session, slot: SlotSettings,
-                 *, question: str, pending: Pending | None, mode: Mode, keypad_only: bool,
-                 caller: Sequence[str] | None = None,
-                 ) -> tuple[Resolution, ResolveContext, tuple[CollectedSlot, ...],
-                            ResolverOutput | None]:
-        """The answer resolved, its context, the collected slots and the resolver's output
-        (``None`` when it wasn't called). A slot that may not be generative now is resolved as
-        ``assisted`` (fail closed), so the resolver never gets ``generative=True`` for it."""
-        with self.fd._span("resolve"):
-            return self._resolve_timed(req, st, sess, slot, question=question, pending=pending,
-                                       mode=mode, keypad_only=keypad_only, caller=caller)
-
-    def _resolve_timed(self, req: http.TwilioRequest, st: CallState, sess: Session,
-                       slot: SlotSettings, *, question: str, pending: Pending | None, mode: Mode,
-                       keypad_only: bool, caller: Sequence[str] | None = None,
-                       ) -> tuple[Resolution, ResolveContext, tuple[CollectedSlot, ...],
-                                  ResolverOutput | None]:
-        fd = self.fd
-        p = req.params
-        lang = st.language
-        flow = sess.flow if sess.flow is not None else {}
-        # The order a question with nothing pending listed the options in, read once.
-        listed = (_valid_listed(_record_values(flow, slot))
-                  if pending is None or pending.kind == "correction_reask" else ())
-        flow.pop("listed", None)
-        if mode == "generative" and not _may_generate(slot):
-            mode = "assisted"
-        coll = self.collected(sess, lang)
-        ctx = self.context(slot, lang, question=question, pending=pending, collected=coll,
-                           caller=caller)
-        flow_kind = flow.get("kind")
-        today = date.fromtimestamp(fd._now())
-        settings = self.settings(coll)
-
-        def run(c: ResolveContext, m: Mode, r: Resolver | None) -> Resolution:
-            return resolve(slot, digits=p.get("Digits") or None,
-                           speech=p.get("SpeechResult") or None, confidence=_confidence(p),
-                           lang=lang, mode=m, ctx=c, resolver=r, today=today,
-                           flow=flow_kind if isinstance(flow_kind, str) else None, slots=settings,
-                           finished_on_key=p.get("FinishedOnKey"))
-
-        res: Resolution | None = None
-        if EARLY_VALUE in p:
-            # The early redirect. The partial was an exact deterministic match of this
-            # option (early_choice); nothing is parsed again and no model is called.
-            early = p.get(EARLY_VALUE)
-            known = {o.value for o in slot.options}
-            res = (Resolution(match="exact", source="speech", value=early)
-                   if slot.decl.slot_type == "choice" and early in known
-                   else Resolution(match="none", source="none"))
-        elif listed and slot.decl.slot_type == "choice":
-            # The ordinal stage needs the listed order; a question with nothing pending has no
-            # follow-up to carry it, so the deterministic parse runs once with it (no model). Only
-            # an ordinal is taken from it: names, keys and the rest are the normal parse's.
-            probe_pending = Pending("not_available_many", slot.name, candidates=listed,
-                                    listed=listed)
-            probe_ctx = self.context(slot, lang, question=question, pending=probe_pending,
-                                     collected=coll, caller=caller)
-            probe = run(probe_ctx, "deterministic", None)
-            if probe.source == "ordinal" and probe.value is not None:
-                res = probe
-        out: ResolverOutput | None = None
-        if res is None:
-            no_model = mode == "deterministic" or keypad_only
-            tap = None if no_model or fd.d.resolver is None else _Tap(fd.d.resolver)
-            res = run(ctx, mode, tap)
-            out = tap.output if tap is not None else None
-        if mode == "generative" and out is not None and out.outcome == "timeout":
-            # Out of time; whatever is asked next is the catalog's (no second call).
-            self._fallback(st, flow_kind, slot, "budget")
-        if res.value is not None and res.match != "correction" and slot.sensitive:
-            fd._remember(st.call_sid, slot, res.value)
-        if res.match == "correction" and res.value is not None and res.target:
-            target = self.settings(coll).get(res.target)
-            if target is not None and target.sensitive:
-                fd._remember(st.call_sid, target, res.value)
-        return res, ctx, coll, out
-
-    def _turn(self, slot: SlotSettings, mode: Mode, flow: Mapping[str, Any], pending: Pending | None,
-              coll: tuple[CollectedSlot, ...], owned: frozenset[str],
-              caller_options: Mapping[str, tuple[str, ...]] | None = None,
-              named: frozenset[str] = frozenset()) -> Turn:
-        raw = flow.get("tries")
-        tries = ({k: int(v) for k, v in raw.items() if isinstance(k, str)}
-                 if isinstance(raw, Mapping) else {})
-        strikes = flow.get("earlier_strikes", 0)
-        settings = self.settings(coll)
-        settings.pop(slot.name, None)
-        return Turn(slot=slot, mode=mode, tries=tries, pending=pending, collected=coll,
-                    earlier_strikes=int(strikes) if isinstance(strikes, (int, float)) else 0,
-                    owned=owned, settings=settings, caller_options=dict(caller_options or {}),
-                    named=named)
-
-    def _decide(self, st: CallState, flow: dict[str, Any], turn: Turn, res: Resolution,
-                ctx: ResolveContext) -> tuple[Action, Turn]:
-        known, caller = slot_options(turn.answered(), ctx)
-        action, nxt = decide(turn, res, known=known, caller=caller)
-        flow["tries"] = _no_decrease(flow, nxt.tries)
-        flow["pending"] = self.store_pending(st, nxt.pending)
-        flow["earlier_strikes"] = nxt.earlier_strikes
-        return action, nxt
-
-    def _log(self, req: http.TwilioRequest, st: CallState, flow: Mapping[str, Any],
-             slot: SlotSettings, res: Resolution, doc: Mapping[str, Any], mode: Mode, *,
-             tries: int, pending: Pending | None, action: Action | None,
-             gather_ms: int | None = None) -> None:
-        """``factor_answer`` (log; written with the request's ``timings_ms``
-        when it ends) and ``slot_resolution`` (journal). Shape, names and modes; the
-        value only for a non-sensitive slot, and in the log line only when the
-        slot isn't a login factor either. An early finish is ``source: early``."""
-        p = req.params
-        logged_source = "early" if EARLY_VALUE in p else res.source
-        source = "dtmf" if res.source == "dtmf" else (
-            "speech" if res.source in ("speech", "alias") else "none")
-        if res.value is not None or res.reply is not None:
-            kind = "value"
-        elif res.match in ("none", "ambiguous", "inferred", "exact", "correction"):
-            kind = "unclear"
-        else:
-            kind = res.match
-        flow_kind = flow.get("kind")
-        modes = {"configured_mode": doc.get("configured"), "effective_mode": mode,
-                 "mode_source": doc.get("source"), "ceiling": self.fd.cfg.slot_mode_ceiling,
-                 "capped": doc.get("capped")}
+    def _log(self, req: http.TwilioRequest, st: CallState, fields: SlotLogFields,
+             res: Resolution, *, gather_ms: int | None = None) -> None:
+        """``factor_answer`` and ``slot_trace`` (log; written together, with the request's
+        ``timings_ms`` on the first, when it ends) and ``slot_resolution`` (journal), from the
+        collector's fields. The value only for a non-sensitive slot, and in the log line only when
+        the slot isn't a login factor either; the redacted speech only in the log line. The trace
+        line is every field of ``fields.trace_fields()``, plus, with debug content on, the
+        resolution's :meth:`_debug_fields`; nothing else here reads it."""
+        slot = self.fd._slot(fields.slot)
         value = {"value": res.value} if res.value is not None and not slot.sensitive \
             and res.match != "correction" else {}
         logged_value = {} if slot.is_factor else value  # a login factor's never reaches the log
-        fields: dict[str, Any] = {
-            "factor": slot.name, "input_source": source,
-            "digit_count": len((p.get("Digits") or "").strip()),
-            "speech_present": bool((p.get("SpeechResult") or "").strip()),
-            "result_kind": kind, "tries": tries,
-        }
-        extra: dict[str, Any] = {"gather_ms": gather_ms} if gather_ms is not None else {}
-        if res.source == "short_digits":
-            extra["short_digits"] = True  # cut short; asked again without the resolver
-        line: dict[str, Any] = {"call_sid": st.call_sid, "flow": flow_kind, "match": res.match,
-                                "source": logged_source, "model": res.model, **modes, **fields,
-                                **extra, **logged_value}
-        speech = self._speech(st, slot, res, p)
+        line: dict[str, Any] = {"call_sid": st.call_sid, **fields.answer_fields(), **logged_value}
+        if gather_ms is not None:
+            line["gather_ms"] = gather_ms
+        speech = self._speech(st, slot, res, req.params)
         if speech is not None:
             line["speech"] = speech      # This line only, never the journal event below
+        trace = {"call_sid": st.call_sid, **fields.trace_fields(), **self._debug_fields(res)}
         if self.fd._timings is not None:
-            self._answers.append(line)        # written when the request ends (flush_answers)
+            self._answers.append((line, trace))   # written when the request ends (flush_answers)
         else:
             obs.emit(log, logging.INFO, "factor_answer", **line)
-        if pending is not None:
-            asked, answer = _ASKED.get(pending.kind, "none"), res.reply or "none"
-        else:
-            asked = _asked_by(action)
-            answer = "none"
+            obs.emit(log, logging.INFO, "slot_trace", **trace)
         # This answer's event; an applied correction writes its own as well (_log_correction).
-        self.fd._log_event(st.call_sid, {
-            "type": "slot_resolution", "flow": flow_kind, "slot": slot.name, **modes,
-            "match": res.match, "source": logged_source, "model": res.model, "asked": asked,
-            "answer": answer, "correction": False, "correction_of": None,
-            "tries": tries, **value})
+        self.fd._log_event(st.call_sid, {**fields.event_fields(), **value})
+
+    def _debug_fields(self, res: Resolution) -> dict[str, Any]:
+        """The ``slot_trace`` debug fields of one answer: ``debug: true`` with the resolver's request
+        payload, the caller's words and the model's raw reply, when debug content is on and the
+        resolver was called for it; otherwise none. Checked against the setting here as well as by
+        the collector, so a resolver that returns debug content unasked never gets it logged."""
+        dbg = res.debug
+        if not self.fd.cfg.slot_debug or not isinstance(dbg, Mapping):
+            return {}
+        # Three top-level fields, not one object: the log handler truncates containers nested six
+        # deep, which the reply's tool input would reach one level further down.
+        return {"debug": True, "debug_request": dbg.get("request"),
+                "debug_utterance": dbg.get("utterance"), "debug_reply": dbg.get("reply")}
 
     def _speech(self, st: CallState, slot: SlotSettings, res: Resolution,
                 p: Mapping[str, str]) -> str | None:
@@ -690,153 +590,148 @@ class SlotFlow:
         flow = sess.flow or {}
         slot = fd._slot(name)
         lang = st.language
-        pending = self.pending(st, flow, slot, self.collected(sess, lang))
-        # The slot the caller is answering: the one asked, or the corrected slot while its re-ask
-        # or a follow-up of it is pending. Its mode, input settings and rules apply.
-        answered = (fd._slot(pending.slot) if pending is not None
-                    and pending.slot != slot.name else slot)
-        mode, doc = mode_now(fd, flow, answered.name)
-        keypad_only = gather_input(answered, fd.cfg.accept_spoken_factors).keypad_only
-        question = self.question_text(answered, pending, lang, named=_named_of(sess), sess=sess)
-        res, ctx, coll, out = self._resolve(req, st, sess, answered, question=question,
-                                            pending=pending, mode=mode, keypad_only=keypad_only)
-        res = hide_interrupted(res, asked=slot, answered=answered)
-        tries = tries_of(flow, answered.name)
-        gather_ms = fd._gather_ms(flow)
-        if res.value is not None and res.source != "dtmf" and keypad_only and pending is None:
-            # A spoken answer to a keypad-only slot is reminded, before the dialog.
-            self._log(req, st, flow, slot, res, doc, mode, tries=tries, pending=None, action=None,
-                      gather_ms=gather_ms)
-            return fd._keypad_reminder(req, st, sess, slot)
         owned = frozenset(n for n in fd.d.policy.slots() if fd.d.policy.slot(n).is_factor)
-        turn = self._turn(slot, mode, flow, pending, coll, owned)
-        action, nxt = self._decide(st, flow, turn, res, ctx)
-        self._log(req, st, flow, answered, res, doc, mode, tries=tries, pending=pending,
-                  action=action, gather_ms=gather_ms)
+        snap = self.snapshot(st, sess, slot.name, owned=owned)
+        bare = self.view(sess, lang, question="")
+        pending = collector.effective_pending(snap, bare.policy.settings)
+        answered = fd._slot(pending.slot) if pending is not None and pending.slot != slot.name else slot
+        question = self.question_text(answered, pending, lang, named=_named_of(sess), sess=sess)
+        gather_ms = fd._gather_ms(flow)
+        with fd._span("resolve"):
+            step = collector.collect(self.answer(req, lang), snap, replace(bare, question_text=question),
+                                     resolver=fd.d.resolver)
+        self._take(st, sess, step)
+        self._log(req, st, step.log, step.resolution, gather_ms=gather_ms)
         # Generated wording only for the slot asked and answered, in its own mode.
-        said = Said(mode, out, flow.get("kind")) if answered.name == slot.name else None
-        return self.execute(req, st, sess, slot, res, action, nxt, said=said)
+        said = Said(step.mode, step.output, flow.get("kind")) if answered.name == slot.name else None
+        return self.execute(req, st, sess, slot, step, said=said)
+
+    def _take(self, st: CallState, sess: Session, step: Step) -> None:
+        """Apply a step's state change: the sensitive values said in this turn are registered first,
+        then the dialog state is saved in the flow (the pending value sealed)."""
+        fd = self.fd
+        for name, value in step.delta.remember:
+            fd._remember(st.call_sid, fd._slot(name), value)
+        if step.log.generative_budget:
+            # Out of time; whatever is asked next is the catalog's (no second call).
+            self._fallback(st, step.log.flow, fd._slot(step.log.slot), "budget")
+        d = step.delta.dialog
+        if d is None or sess.flow is None:
+            return
+        sess.flow["tries"] = dict(d.tries)
+        sess.flow["pending"] = self.store_pending(st, d.pending)
+        sess.flow["earlier_strikes"] = d.earlier_strikes
+        if d.repeats is not None:
+            sess.flow["repeats"] = d.repeats
 
     def execute(self, req: http.TwilioRequest, st: CallState, sess: Session, slot: SlotSettings,
-                res: Resolution, action: Action, nxt: Turn, *, said: Said | None = None) -> str:
-        """Run ``action`` for a factor flow (``login``, ``stepup``). ``said``: this answer's mode
-        and resolver output, for the generative wording of an option question."""
-        fd = self.fd
-        flow = sess.flow or {}
-        lang = st.language
-        if isinstance(action, Accept):
-            if action.slot != slot.name:   # never a value for another slot
-                return self._reask(req, st, sess, slot, Reask(_clarify_key(slot), slot.name), nxt)
-            flow["pending"] = None
-            if slot.name == PHONE_SLOT:   # keyed-in phone login: a claim, looked up
-                return fd._claim_phone(req, st, sess, action.value)
-            return fd._verify(req, st, sess, slot.name, action.value)
-        if isinstance(action, (ReadBackDigits, ConfirmOption, Disambiguate, NotAvailable)) \
-                and action.slot != slot.name:
-            # A follow-up about the corrected slot (its read-back or option question): its
-            # own Gather, catalog wording only (generated text is for the slot asked).
-            asked = self._correctable(sess, action.slot, lang, nxt)
-            if asked is None:
-                return self._reask(req, st, sess, slot, Reask(_clarify_key(slot), slot.name),
-                                   self._drop_pending(flow, nxt))
-            if isinstance(action, ReadBackDigits):
-                item = fd._say(action.key, lang, digits=digits_words(action.value, lang))
-            else:
-                if isinstance(action, NotAvailable):
-                    flow["named"] = action.named
-                item = self._option_question(asked, action, lang)
-            return self._follow_up(req, st, sess, asked, [item], nxt.pending)
-        if isinstance(action, ReadBackDigits):
-            items = [fd._say(action.key, lang, digits=digits_words(action.value, lang))]
-            return self._follow_up(req, st, sess, slot, items, nxt.pending)
-        if isinstance(action, (ConfirmOption, Disambiguate, NotAvailable)):
-            item = self.wording(st, slot, action, lang, said)
+                step: Step, *, said: Said | None = None, tool: str | None = None) -> str:
+        """Run a step's action through its flow's handler: :data:`FACTOR_HANDLERS` for ``login`` and
+        ``stepup``, :data:`CONFIRM_HANDLERS` for the confirm flow of ``tool``. ``slot`` is the slot
+        asked; ``said``: this answer's mode and resolver output, for the generative wording of an
+        option question. The collector has already turned anything the flow can't change any more
+        into a re-ask."""
+        run = _Run(req, st, sess, slot, step, said, tool)
+        table = FACTOR_HANDLERS if tool is None else CONFIRM_HANDLERS
+        return table[type(step.action)](self, run, step.action)
+
+    # -- the factor flows' handlers
+
+    def _f_keypad_reminder(self, run: _Run, action: KeypadReminder) -> str:
+        return self.fd._keypad_reminder(run.req, run.st, run.sess, run.slot)
+
+    def _f_accept(self, run: _Run, action: Accept) -> str:
+        if run.slot.name == PHONE_SLOT:   # keyed-in phone login: a claim, looked up
+            return self.fd._claim_phone(run.req, run.st, run.sess, action.value)
+        return self.fd._verify(run.req, run.st, run.sess, run.slot.name, action.value)
+
+    def _f_question(self, run: _Run,
+                    action: ReadBack | ConfirmOption | Disambiguate | NotAvailable) -> str:
+        slot = run.slot
+        lang = run.st.language
+        flow = run.sess.flow or {}
+        asked = slot if action.slot == slot.name else self.fd._slot(action.slot)
+        if isinstance(action, ReadBack):
+            item = self._read_back(action, lang)
+        elif asked is slot:
+            item = self.wording(run.st, slot, action, lang, run.said)
             _unlist_if_generated(flow, item)
-            return self._follow_up(req, st, sess, slot, [item], nxt.pending)
-        if isinstance(action, ApplyCorrection):
-            return self._apply_correction(req, st, sess, slot, action, nxt)
-        if isinstance(action, Reask):
-            if action.slot != slot.name:
-                # The corrected slot's re-ask: its own clarify and Gather.
-                asked = self._correctable(sess, action.slot, lang, nxt)
-                if asked is None:
-                    return self._reask(req, st, sess, slot, Reask(_clarify_key(slot), slot.name),
-                                       self._drop_pending(flow, nxt))
-                return self._reask(req, st, sess, asked, action, nxt)
-            return self._reask(req, st, sess, slot, action, nxt)
-        if isinstance(action, Command):
-            if action.kind == "repeat":
-                return self._repeat(req, st, sess, slot, nxt)
-            return fd._off_script(req, st, sess, action.kind, res.utterance_for_ai)
-        if isinstance(action, IntentSwitch):
-            return fd._off_script(req, st, sess, "intent_switch", res.utterance_for_ai)
-        if isinstance(action, GiveUp):
-            return fd._give_up(req, st, sess, "unclear")
-        raise RuntimeError(f"unhandled slot action {type(action).__name__}")
+        else:
+            # A follow-up about the corrected slot: its own Gather, catalog wording only
+            # (generated text is for the slot asked).
+            if isinstance(action, NotAvailable):
+                flow["named"] = action.named
+            item = self._option_question(asked, action, lang)
+        return self._follow_up(run.req, run.st, run.sess, asked, [item], run.pending)
+
+    def _f_correction(self, run: _Run, action: ApplyCorrection) -> str:
+        return self._apply_correction(run.req, run.st, run.sess, run.slot, action, run.step)
+
+    def _f_reask(self, run: _Run, action: Reask) -> str:
+        asked = run.slot if action.slot == run.slot.name else self.fd._slot(action.slot)
+        return self._reask(run.req, run.st, run.sess, asked, action, run.pending, kind=_ask_kind(run.step))
+
+    def _f_repeat(self, run: _Run, action: Repeat) -> str:
+        return self._repeat(run.req, run.st, run.sess, run.slot, action, run.pending)
+
+    def _f_command(self, run: _Run, action: Command) -> str:
+        return self.fd._off_script(run.req, run.st, run.sess, action.kind,
+                                   run.step.resolution.utterance_for_ai)
+
+    def _f_intent_switch(self, run: _Run, action: IntentSwitch) -> str:
+        return self.fd._off_script(run.req, run.st, run.sess, "intent_switch", action.utterance)
+
+    def _f_give_up(self, run: _Run, action: GiveUp) -> str:
+        return self.fd._give_up(run.req, run.st, run.sess, "unclear")
+
+    def _not_in_flow(self, run: _Run, action: object) -> str:
+        """An action the collector never gives this flow: an error, never a tool run or a stored
+        value (fail closed)."""
+        raise RuntimeError(f"slot action {type(action).__name__} outside its flow")
+
+    def _read_back(self, action: ReadBack, lang: str) -> tuple[Any, Spoken]:
+        """A read-back: the value in its type's spoken form, from the action."""
+        if action.kind == "confirm_digits":
+            return self.fd._say(action.key, lang, digits=action.spoken)
+        return self.fd._say(action.key, lang, value=action.spoken)
 
     # -- corrections
 
-    def _correctable(self, sess: Session, name: str, lang: str, nxt: Turn) -> SlotSettings | None:
-        """``name``'s settings if a correction may still change it: collected in this flow, not
-        sent to the auth service, no API call in the flow since it was collected
-         and held by ``_verify`` (the one place a factor's value waits, sealed). ``None``
-        otherwise (fail safe: nothing is stored)."""
-        row = next((c for c in self.collected(sess, lang) if c.name == name), None)
-        held = (sess.flow or {}).get("held")
-        if (row is None or row.scope != "current" or row.verified or not fresh(sess, name)
-                or name not in nxt.owned or not isinstance(held, Mapping) or name not in held):
-            return None
-        try:
-            return self.fd.d.policy.slot(name)
-        except KeyError:
-            return None
-
-    @staticmethod
-    def _drop_pending(flow: dict[str, Any], nxt: Turn) -> Turn:
-        flow["pending"] = None
-        return Turn(slot=nxt.slot, mode=nxt.mode, tries=nxt.tries, pending=None,
-                    collected=nxt.collected, earlier_strikes=nxt.earlier_strikes, owned=nxt.owned,
-                    settings=nxt.settings, caller_options=nxt.caller_options)
-
     def _apply_correction(self, req: http.TwilioRequest, st: CallState, sess: Session,
-                          slot: SlotSettings, action: ApplyCorrection, nxt: Turn) -> str:
+                          slot: SlotSettings, action: ApplyCorrection, step: Step) -> str:
         """Replace the held value of ``action.target`` (sealed), remember it if sensitive
-        (the old value stays registered), journal the correction, say
-        ``slot.corrected`` or ``slot.corrected_sensitive`` and ask ``slot`` again
-        (``action.then``; its try was counted by ``decide``). Never a ``verify`` call."""
+        (the old value stays registered), journal the correction, say the action's acknowledgement
+        (``slot.corrected_sensitive`` names the label, never a value) and ask ``slot`` again
+        (``action.then``; its try was counted by the dialog). Never a ``verify`` call."""
         fd = self.fd
         flow = sess.flow or {}
         lang = st.language
         sid = st.call_sid
-        ts = self._correctable(sess, action.target, lang, nxt)
-        if ts is None:
-            # Not a value this flow still holds: nothing is stored; the slot is asked again.
-            return self._reask(req, st, sess, slot, Reask(_clarify_key(slot), slot.name),
-                               self._drop_pending(flow, nxt))
+        ts = fd._slot(action.target)
         if ts.sensitive:
             fd._remember(sid, ts, action.value)
         held = dict(flow.get("held") or {})
         held[ts.name] = fd.d.sealer.seal(action.value, call_sid=sid)
         flow["held"] = held
         flow["pending"] = None
-        self._log_correction(st, flow, ts, of=slot.name, value=action.value,
-                             tries=int(nxt.tries.get(ts.name, 0)))
-        if ts.sensitive:
+        tries = step.delta.dialog.tries if step.delta.dialog is not None else {}
+        self._log_correction(st, sess, ts, of=slot.name, value=action.value,
+                             tries=int(tries.get(ts.name, 0)))
+        if action.sensitive:
             label = fd.d.catalog.text(ts.decl.label_key, lang) if ts.decl.label_key else ""
-            said = fd._say("slot.corrected_sensitive", lang, label=label)
-        elif ts.decl.slot_type == "digits":
-            said = fd._say("slot.corrected", lang, value=digits_words(action.value, lang))
+            ack = fd._say(action.key, lang, label=label)
         else:
-            said = fd._say("slot.corrected", lang, value=self._name(ts, action.value, lang))
-        return self._reask(req, st, sess, slot, action.then, self._drop_pending(flow, nxt),
-                           pre=[said])
+            ack = fd._say(action.key, lang, value=action.spoken)
+        return self._reask(req, st, sess, slot, action.then, None, pre=[ack])
 
-    def _log_correction(self, st: CallState, flow: Mapping[str, Any], ts: SlotSettings, *,
+    def _log_correction(self, st: CallState, sess: Session, ts: SlotSettings, *,
                         of: str, value: str, tries: int) -> None:
         """The correction's own ``slot_resolution``: ``slot`` is the slot it
-        changed, ``correction_of`` the slot being asked; the value only for a non-sensitive slot
-        ."""
-        mode, doc = mode_now(self.fd, flow, ts.name)
+        changed, ``correction_of`` the slot being asked; the value only for a non-sensitive slot."""
+        flow = sess.flow or {}
+        modes = flow.get("modes")
+        mode, doc = collector.mode_of(modes if isinstance(modes, Mapping) else {}, ts.name,
+                                      self.fd.cfg.slot_mode_ceiling)
         extra = {} if ts.sensitive else {"value": value}
         self.fd._log_event(st.call_sid, {
             "type": "slot_resolution", "flow": flow.get("kind"), "slot": ts.name,
@@ -848,78 +743,75 @@ class SlotFlow:
 
     # -- questions again
 
+    def _no_answer(self, sess: Session, slot: SlotSettings, lang: str, kind: AskKind, **values: Any
+                   ) -> tuple[Any, Spoken]:
+        """What the use says after a silent or unclear answer (its ``noInput`` or ``noMatch`` prompt
+        for the tries used so far; an unset one falls back to the next in
+        :func:`~owlbank.slot_policy.prompt_for`'s chain)."""
+        retry = tries_of(sess.flow or {}, slot.name)
+        return self.fd._say(self._prompt_key_for(sess, slot, lang, kind=kind, retry=retry), lang, **values)
+
     def _reask(self, req: http.TwilioRequest, st: CallState, sess: Session, slot: SlotSettings,
-               action: Reask, nxt: Turn, *, pre: list[tuple[Any, Spoken]] | None = None) -> str:
-        """The question again (the try was counted by ``decide``): the slot's prompt, a
-        ``clarify.*`` template, or for a yes/no follow-up ``clarify.yes_no`` and the question.
-        ``pre`` is spoken first (a correction's confirmation)."""
+               action: Reask, pending: Pending | None, *,
+               pre: list[tuple[Any, Spoken]] | None = None, kind: AskKind = "noMatch") -> str:
+        """The question again (the try was counted by the dialog): the slot's prompt, the use's
+        ``noInput``/``noMatch`` prompt (for a choice slot, then the question unless it names the
+        options itself), or for a yes/no follow-up ``slot.followup.no_match`` and the question.
+        ``pending`` is the follow-up still open, if any; ``pre`` is spoken first (a correction's
+        acknowledgement)."""
         fd = self.fd
         lang = st.language
         decl = slot.decl
-        if action.key == "clarify.digits":
+        if action.key == "digits":
             c = decl.constraints
             length = c.get("length") or c.get("maxLength") or ""
             label = fd.d.catalog.text(decl.label_key, lang) if decl.label_key else ""
-            items = [fd._say("clarify.digits", lang, length=length, label=label)]
+            items = [self._no_answer(sess, slot, lang, kind, length=length, label=label)]
         elif action.key == "prompt":
             items = [self.prompt(sess, slot, lang)]
-        elif action.key == "clarify.choice":
+        elif action.key == "choice":
             # The caller's options (the card: the cards on file), as today; the prompt that
             # follows lists them in the same order.
-            if self._prompt_lists(slot, lang):
+            if self._prompt_lists(sess, slot, lang):
                 # The question names the options itself: ask it again, without a
                 # "Please say …" that would list them twice in a row.
                 items = [self.prompt(sess, slot, lang)]
             else:
                 listed = self._names(slot, self.listed(sess, slot), lang)
-                items = [fd._say("clarify.choice", lang, options=listed),
+                items = [self._no_answer(sess, slot, lang, kind, options=listed),
                          self.prompt(sess, slot, lang)]
+        elif action.key == "yes_no":
+            items = [self._no_answer(sess, slot, lang, kind)]
+            if pending is not None:
+                again = self._pending_question(slot, pending, lang, named=_named_of(sess))
+                if again is not None:
+                    items.append(again)
         else:
-            items = [fd._say("clarify.yes_no", lang)]
-            p = nxt.pending
-            if p is not None:
-                again = self._pending_question(slot, p, lang, named=_named_of(sess))
+            # A yes/no follow-up's re-ask (``slot.followup.no_match``), then the follow-up again.
+            items = [fd._say(action.key, lang)]
+            if pending is not None:
+                again = self._pending_question(slot, pending, lang, named=_named_of(sess))
                 if again is not None:
                     items.append(again)
         items = [*(pre or []), *items]
-        if nxt.pending is not None:
-            return self._follow_up(req, st, sess, slot, items, nxt.pending)
+        if pending is not None:
+            return self._follow_up(req, st, sess, slot, items, pending)
         return fd._reprompt(req, st, sess, slot, self._keypad_menu(sess, slot, items, None, lang))
 
     def _repeat(self, req: http.TwilioRequest, st: CallState, sess: Session, slot: SlotSettings,
-                nxt: Turn) -> str:
-        """``repeat``: the question again without a try, up to ``MAX_REPEATS``; then each one is an
-        unclear answer."""
-        from .app import MAX_REPEATS
-
+                action: Repeat, pending: Pending | None) -> str:
+        """``repeat`` with no try used: the pending follow-up about ``action.slot`` again; when it
+        can't be said again, a follow-up about another slot is dropped and the slot asked hears its
+        own question."""
         fd = self.fd
-        flow = sess.flow or {}
         lang = st.language
-        flow["repeats"] = int(flow.get("repeats", 0)) + 1
-        p = nxt.pending
-        if flow["repeats"] > MAX_REPEATS:
-            n = tries_of(flow, slot.name) + 1
-            set_tries(flow, slot.name, n)
-            if n > slot.decl.max_retries:
-                return fd._give_up(req, st, sess, "unclear")
-            if p is not None and p.slot != slot.name:
-                nxt = self._drop_pending(flow, nxt)   # the correction is dropped; resume
-            return self._reask(req, st, sess, slot, Reask(_clarify_key(slot), slot.name), nxt)
-        if p is not None and p.slot != slot.name:
-            asked = self._correctable(sess, p.slot, lang, nxt)
-            if asked is not None and p.kind == "correction_reask":
-                # The corrected slot's re-ask again, no try.
-                return self._reask(req, st, sess, asked, Reask(_clarify_key(asked), asked.name), nxt)
-            again = (self._pending_question(asked, p, lang, named=_named_of(sess))
-                     if asked is not None else None)
-            if asked is not None and again is not None:
-                return self._follow_up(req, st, sess, asked, [again], p)   # its follow-up again
-            nxt = self._drop_pending(flow, nxt)
-            p = None
-        if p is not None:
-            again = self._pending_question(slot, p, lang, named=_named_of(sess))
+        asked = slot if action.slot == slot.name else fd._slot(action.slot)
+        if pending is not None:
+            again = self._pending_question(asked, pending, lang, named=_named_of(sess))
             if again is not None:
-                return self._follow_up(req, st, sess, slot, [again], p)
+                return self._follow_up(req, st, sess, asked, [again], pending)
+            if asked is not slot and sess.flow is not None:
+                sess.flow["pending"] = None   # the correction is dropped; the slot asked resumes
         return fd._reprompt(req, st, sess, slot, [self.prompt(sess, slot, lang)])
 
     def _follow_up(self, req: http.TwilioRequest, st: CallState, sess: Session, slot: SlotSettings,
@@ -945,7 +837,7 @@ class SlotFlow:
         the key the keypad parse gives it (an explicit ``dtmf``, else its position among the
         caller's options). Any other slot: ``items`` unchanged."""
         fd = self.fd
-        if (slot.decl.slot_type != "choice" or not slot.options
+        if (not collector.lists_options(slot)
                 or not gather_input(slot, fd.cfg.accept_spoken_factors).keypad_only):
             return items
         caller = self.listed(sess, slot) or tuple(o.value for o in slot.options)
@@ -961,47 +853,60 @@ class SlotFlow:
     # -- question texts (catalog only)
 
     def question_text(self, slot: SlotSettings, pending: Pending | None, lang: str, *,
-                      named: str | None = None, sess: Session | None = None) -> str:
-        """The question for the resolver. A digit read-back holds the value it reads back, so
-        the resolver gets the slot's prompt with the pending kind instead. With ``sess``, a
-        choice slot's prompt names its options as the caller heard them."""
+                      sess: Session, named: str | None = None) -> str:
+        """The question for the resolver. A read-back (digits or a value) holds the value it reads
+        back, so the resolver gets the slot's prompt with the pending kind instead. A choice slot's
+        prompt names its options as the caller heard them."""
         fd = self.fd
-        if pending is not None and pending.kind != "confirm_digits":
+        if pending is not None and pending.kind not in _READ_BACKS:
             again = self._pending_question(slot, pending, lang, named=named)
             if again is not None:
                 return again[1].text
-        key = self._prompt_key_for(slot, lang)
-        if sess is not None and slot.decl.slot_type == "choice" and slot.options:
+        key = self._prompt_key_for(sess, slot, lang)
+        if collector.lists_options(slot):
             values = self._prompt_values(sess, slot)
             return fd.d.catalog.text(key, lang,
                                      options=self._prompt_options(sess, slot, values, lang))
         return fd.d.catalog.text(key, lang)
 
-    def _prompt_key_for(self, slot: SlotSettings, lang: str, base: str | None = None) -> str:
+    def _prompt_key_for(self, sess: Session, slot: SlotSettings, lang: str, *,
+                        kind: AskKind = "initial", retry: int = 0) -> str:
+        """The catalog key to ask ``slot`` with in the flow in progress: the prompt its use gives
+        for ``kind`` and ``retry`` (:func:`~owlbank.slot_policy.prompt_for`), as the ``.keypad``
+        twin when the slot is keypad-only. A key the catalog lacks in ``lang`` is skipped with an
+        ERROR naming the use and key: the same kind's earlier retry, then ``initial``."""
         fd = self.fd
+        use = fd._use(sess, slot)
+        want = prompt_for(use, kind, retry)
+        chain = [want, *(prompt_for(use, kind, r) for r in range(retry - 1, 0, -1)), use.prompts.initial]
+        cat = fd.d.catalog
+        key = next((k for k in chain if cat.has(k, lang)), want)
+        for skipped in chain[:chain.index(key) if key in chain else 0]:
+            obs.emit(log, logging.ERROR, "slot_prompt_missing", use=use.id, key=skipped, lang=lang,
+                     decision="fall_back")
         keypad_only = gather_input(slot, fd.cfg.accept_spoken_factors).keypad_only
-        return _prompt_key(slot, keypad_only, fd.d.catalog, lang, base)
+        return _prompt_key(keypad_only, cat, lang, key)
 
     def prompt(self, sess: Session, slot: SlotSettings, lang: str) -> tuple[Any, Spoken]:
-        """The slot's own question (its ``prompt_key``). A choice slot's names its options
+        """The slot's own question (its use's ``initial`` prompt). A choice slot's names its options
         (``{options}``): in the confirm flow the card's are the caller's cards, each with "your",
         in policy order; that order is recorded for ordinals."""
         fd = self.fd
-        key = self._prompt_key_for(slot, lang)
-        if slot.decl.slot_type != "choice" or not slot.options:
+        key = self._prompt_key_for(sess, slot, lang)
+        if not collector.lists_options(slot):
             return fd._say(key, lang)
         values = self._prompt_values(sess, slot)
         _set_listed(sess, slot, values)
         return fd._say(key, lang, options=self._prompt_options(sess, slot, values, lang))
 
-    def _prompt_lists(self, slot: SlotSettings, lang: str) -> bool:
+    def _prompt_lists(self, sess: Session, slot: SlotSettings, lang: str) -> bool:
         """Whether the slot's own question names its options (``{options}`` in its template)."""
-        if slot.decl.slot_type != "choice" or not slot.options:
+        if not collector.lists_options(slot):
             return False
-        key = self._prompt_key_for(slot, lang)
+        key = self._prompt_key_for(sess, slot, lang)
         try:
             return "{options}" in self.fd.d.catalog.template(key, lang)
-        except Exception:  # noqa: BLE001 - a missing template: keep the clarify (fail safe)
+        except Exception:  # noqa: BLE001 - a missing template: keep the no-match re-ask (fail safe)
             return False
 
     def _prompt_values(self, sess: Session, slot: SlotSettings) -> tuple[str, ...]:
@@ -1014,15 +919,24 @@ class SlotFlow:
         return self._names(slot, values, lang,
                            possessive=_YOUR.get(lang_family(lang)) if yours else None)
 
+
     def _pending_question(self, slot: SlotSettings, p: Pending, lang: str, *,
                           named: str | None = None) -> tuple[Any, Spoken] | None:
         """The pending question again. ``named``: the option a not-available question named (the
-        flow's ``named``); without it that question isn't repeated (``clarify.yes_no`` alone)."""
+        flow's ``named``); without it that question isn't repeated (its re-ask alone)."""
         fd = self.fd
         if p.kind == "confirm_digits":
             if p.sealed_value is None:
                 return None
-            return fd._say("slot.confirm_digits", lang, digits=digits_words(p.sealed_value, lang))
+            return fd._say("slot.confirm_digits", lang,
+                           digits=collector.spoken_value(slot, p.sealed_value, lang, self._today()))
+        if p.kind == "confirm_value":
+            if p.sealed_value is None:
+                return None
+            # A sensitive value is never read back: the follow-up is dropped and the slot asked
+            # again, so no yes can confirm a value that was never spoken (fail closed).
+            read = collector.read_back(slot, p.sealed_value, lang, self._today())
+            return fd._say("slot.readback_value", lang, value=read) if read is not None else None
         if p.kind == "confirm_option" and p.option:
             return self._option_question(slot, ConfirmOption(slot.name, p.option), lang)
         if p.kind == "disambiguate":
@@ -1030,6 +944,9 @@ class SlotFlow:
         if p.kind == "not_available_one" and p.option and named:
             return self._option_question(slot, NotAvailable(slot.name, named, (p.option,)), lang)
         return None
+
+    def _today(self) -> date:
+        return date.fromtimestamp(self.fd._now())
 
     def _name(self, slot: SlotSettings, value: str, lang: str) -> str:
         cat = self.fd.d.catalog
@@ -1073,7 +990,7 @@ class SlotFlow:
         fd = self.fd
         template = self._option_question(slot, action, lang)
         if (said is None or said.mode != "generative" or said.output is None
-                or action.slot != slot.name or not _may_generate(slot)):
+                or action.slot != slot.name or not collector.may_generate(slot)):
             return template      # not generative, or no resolver call on this answer
         out = said.output
         if out.outcome == "timeout":
@@ -1083,7 +1000,7 @@ class SlotFlow:
             out.say, lang, out.say_lang, slot=slot.name, allowed=allowed,
             catalog_has=fd.d.catalog.has)
         if reason is not None or out.say is None:   # an accepted text is present (``missing``)
-            self._fallback(st, said.flow, slot, reason or "missing", asked=_asked_by(action))
+            self._fallback(st, said.flow, slot, reason or "missing", asked=collector.asked_by(action))
             return template
         text = generative.render(out.say, slot.name, lang, fd.d.catalog)
         # The template stays with it, spoken instead if the response doesn't parse.
@@ -1155,208 +1072,114 @@ class SlotFlow:
         item = self._option_question(slot, NotAvailable(slot.name, named, cards), lang)
         return self._follow_up(req, st, sess, slot, [*pre, item], p)
 
-    def card(self, req: http.TwilioRequest, st: CallState, sess: Session, tool: str) -> str:
-        """An answer to the card question or one of its follow-ups, through ``decide``
-        with the caller's cards as the caller's options. A card is selected only when the caller
-        named it, pressed its key, or said a deterministic yes to a question naming it; then it replaces ``pending_tool.args.to`` and the payment is read back."""
-        fd = self.fd
-        flow = sess.flow or {}
-        lang = st.language
-        slot = fd._slot(CARD_SLOT)
-        cards = self.caller_cards(sess)
-        pending = self.pending(st, flow, slot, self.collected(sess, lang))
-        if pending is not None and pending.slot != slot.name:
-            pending = None     # nothing else of this flow is correctable here (fail safe)
-        mode, doc = mode_now(fd, flow, slot.name)
-        keypad_only = gather_input(slot, fd.cfg.accept_spoken_factors).keypad_only
-        question = self.question_text(slot, pending, lang, named=_named_of(sess), sess=sess)
-        res, ctx, coll, out = self._resolve(req, st, sess, slot, question=question,
-                                            pending=pending, mode=mode, keypad_only=keypad_only,
-                                            caller=cards)
-        if keypad_only and res.source != "dtmf" and res.match != "none":
-            res = Resolution(match="none", source="none")   # Keys only (fail safe)
-        tries = tries_of(flow, slot.name)
-        turn = self._turn(slot, mode, flow, pending, coll, frozenset({CARD_SLOT}),
-                          caller_options={CARD_SLOT: cards})
-        action, nxt = self._decide(st, flow, turn, res, ctx)
-        self._log(req, st, flow, slot, res, doc, mode, tries=tries, pending=pending, action=action)
-        if isinstance(action, Accept) and action.slot == slot.name and action.value in cards:
-            flow["pending"] = None
-            st = fd._set_card(st, tool, action.value)
-            collect(sess, CARD_SLOT, "choice", verified=False)     # correctable in the read-back
-            return fd._confirm_readback(req, st, sess, tool)
-        if isinstance(action, (ConfirmOption, Disambiguate, NotAvailable)):
-            if isinstance(action, NotAvailable):
-                flow["named"] = action.named
-            item = self.wording(st, slot, action, lang, Said(mode, out, flow.get("kind")))
-            _unlist_if_generated(flow, item)
-            return self._follow_up(req, st, sess, slot, [item], nxt.pending)
-        if isinstance(action, Reask) and action.slot == slot.name:
-            return self._reask(req, st, sess, slot, action, nxt)
-        if isinstance(action, Command) and action.kind == "repeat":
-            from .app import MAX_REPEATS
-
-            flow["repeats"] = int(flow.get("repeats", 0)) + 1
-            if flow["repeats"] > MAX_REPEATS:
-                return fd._confirm_cancel(req, st, sess, tool, "no_answer")
-            p = nxt.pending
-            again = self._pending_question(slot, p, lang, named=_named_of(sess)) if p else None
-            if p is not None and again is not None:
-                return self._follow_up(req, st, sess, slot, [again], p)
-            items = [self.prompt(sess, slot, lang)]
-            return fd._reprompt(req, st, sess, slot,
-                                self._keypad_menu(sess, slot, items, None, lang))
-        off = self._confirm_off_script(req, st, sess, tool, res, action)
-        if off is not None:
-            return off
-        # Anything else (an option not on file, a correction, a digit read-back): asked again,
-        # nothing stored (fail safe).
-        return self._reask(req, st, sess, slot, Reask("clarify.choice", slot.name),
-                           self._drop_pending(flow, nxt))
-
-    def _confirm_off_script(self, req: http.TwilioRequest, st: CallState, sess: Session,
-                            tool: str, res: Resolution, action: Action) -> str | None:
-        """Give up, cancel, escalate or an intent switch in the confirm flow; ``None`` for any
-        other action. The tool doesn't run."""
-        fd = self.fd
-        if isinstance(action, GiveUp):
-            return fd._confirm_cancel(req, st, sess, tool, "no_answer")
-        if isinstance(action, Command) and action.kind == "cancel":
-            return fd._confirm_cancel(req, st, sess, tool, "cancel")
-        if isinstance(action, (Command, IntentSwitch)) and not (
-                isinstance(action, Command) and action.kind == "repeat"):
-            turn_text = res.utterance_for_ai or None
-            if not turn_text:
-                return fd._confirm_cancel(req, st, sess, tool, "cancel")
-            return fd._confirm_interrupted(req, st, sess, tool, turn_text)
-        return None
-
-    def _card_named(self, card: SlotSettings, res: Resolution, speech: str | None,
-                    lang: str, coll: tuple[CollectedSlot, ...] = ()) -> Resolution:
-        """A card the model proposes as a correction: kept only if the caller named
-        it (its spoken name or an alias in the words), checked against the target's options as
-        the resolver saw them (the collected card's ``options``, else the policy's); otherwise its
-        value is dropped, so the dialog re-asks the card and nothing is selected."""
-        if res.value is None or res.source != "model":
-            return res
-        row = next((c for c in coll if c.name == card.name and c.options), None)
-        views = row.options if row is not None else self.option_views(card, lang)
-        view = next((v for v in views if v.value == res.value), None)
-        if view is not None and speech and grounding.named_in(normalize(speech, lang), view, lang):
-            return res
-        return replace(res, value=None)
 
     def confirm(self, req: http.TwilioRequest, st: CallState, sess: Session, tool: str) -> str:
-        """An answer to the read-back (``slot#yes_no``), or to the card's re-ask after a
-        correction whose card failed (``correction_reask``: the card's mode, rules and
-        Gather). A deterministic yes runs the tool with the card read back. A card
-        correction replaces ``pending_tool.args.to``, says ``slot.corrected`` and reads back again
-        . A correction of anything else the AI proposed (the amount, the from-account) is an
-        intent switch back to the AI."""
+        """An answer of the confirm flow of ``tool``: to the read-back (``slot#yes_no``) or a
+        follow-up about the card corrected during it, or to the card question
+        (``flow["factor"]`` is the card). The collector decides; this renders the question it is
+        given, applies the step and runs its action (:data:`CONFIRM_HANDLERS`)."""
         fd = self.fd
         flow = sess.flow or {}
         lang = st.language
-        slot = fd._slot("yes_no")   # The confirmation's settings are ``slot#yes_no``
-        cards = self.caller_cards(sess)
-        pending = self.pending(st, flow, slot, self.collected(sess, lang))
-        if pending is not None and pending.slot != CARD_SLOT:
-            pending = None
-        answered = fd._slot(pending.slot) if pending is not None else slot
-        mode, doc = mode_now(fd, flow, answered.name)
-        keypad_only = gather_input(answered, fd.cfg.accept_spoken_factors).keypad_only
-        question = (fd._readback(st, tool)[1].text if pending is None
-                    else self.question_text(answered, pending, lang, named=_named_of(sess),
-                                            sess=sess))
-        res, ctx, coll, _ = self._resolve(req, st, sess, answered, question=question,
-                                          pending=pending, mode=mode, keypad_only=keypad_only,
-                                          caller=cards if pending is not None else None)
-        res = hide_interrupted(res, asked=slot, answered=answered)
-        speech = req.params.get("SpeechResult") or None
-        card = fd._slot(CARD_SLOT) if CARD_SLOT in fd.d.policy.slots() else None
-        named: frozenset[str] = frozenset()
-        if card is not None and res.match == "correction" and res.target == CARD_SLOT:
-            res = self._card_named(card, res, speech, lang, coll)
-            if res.value is not None:
-                named = frozenset({CARD_SLOT})    # the caller named it
-        elif card is not None and pending is not None and res.match == "inferred":
-            res = replace(res, value=None)    # the card's re-ask: named or keyed only
-        tries = tries_of(flow, answered.name)
-        if pending is None and res.match == "correction" and res.target is None \
-                and mode != "deterministic":
-            # A change to an argument the AI proposed (no slot this call collected): back to
-            # the AI, which proposes again; a new read-back confirms it.
-            flow["pending"] = None
-            action: Action = IntentSwitch("not_owned")
-            self._log(req, st, flow, slot, res, doc, mode, tries=tries, pending=None, action=action)
-            return fd._confirm_interrupted(req, st, sess, tool, res.utterance_for_ai or "") \
-                if res.utterance_for_ai else fd._confirm_cancel(req, st, sess, tool, "cancel")
-        turn = self._turn(slot, mode, flow, pending, coll, frozenset({CARD_SLOT}),
-                          caller_options={CARD_SLOT: cards}, named=named)
-        action, nxt = self._decide(st, flow, turn, res, ctx)
-        self._log(req, st, flow, answered, res, doc, mode, tries=tries, pending=pending,
-                  action=action)
-        if (isinstance(action, (ConfirmOption, Disambiguate, NotAvailable)) and card is not None
-                and action.slot == CARD_SLOT and nxt.pending is not None):
-            # A follow-up about the corrected card: in the card's Gather, from
-            # the catalog. Only a deterministic yes or the card named selects it.
-            if isinstance(action, NotAvailable):
-                flow["named"] = action.named
-            return self._follow_up(req, st, sess, card, [self._option_question(card, action, lang)],
-                                   nxt.pending)
-        if isinstance(action, Accept) and action.slot == slot.name:
-            flow["pending"] = None
-            if action.value == "yes":
-                return fd._confirm_execute(req, st, sess, tool)
-            return fd._confirm_cancel(req, st, sess, tool, "no")
-        if isinstance(action, ApplyCorrection):
-            return self._correct_card(req, st, sess, tool, action, cards)
-        if isinstance(action, Command) and action.kind == "repeat":
-            from .app import MAX_REPEATS
+        on_card = flow.get("factor") == CARD_SLOT
+        asked = fd._slot(CARD_SLOT if on_card else "yes_no")   # the read-back's settings: slot#yes_no
+        snap = self.snapshot(st, sess, asked.name, owned=frozenset({CARD_SLOT}))
+        bare = self.view(sess, lang, question="")
+        pending = collector.confirm_pending(snap, bare.policy.settings)
+        if pending is None and not on_card:
+            question = fd._readback(st, tool)[1].text
+        else:
+            answered = fd._slot(pending.slot) if pending is not None else asked
+            question = self.question_text(answered, pending, lang, named=_named_of(sess), sess=sess)
+        with fd._span("resolve"):
+            step = collector.collect(self.answer(req, lang), snap,
+                                     replace(bare, question_text=question), resolver=fd.d.resolver)
+        self._take(st, sess, step)
+        self._log(req, st, step.log, step.resolution)
+        # Generated wording only for the card question itself, not a follow-up during the read-back.
+        said = Said(step.mode, step.output, flow.get("kind")) if on_card else None
+        return self.execute(req, st, sess, asked, step, said=said, tool=tool)
 
-            flow["repeats"] = int(flow.get("repeats", 0)) + 1
-            if flow["repeats"] > MAX_REPEATS:
-                return fd._confirm_cancel(req, st, sess, tool, "no_answer")
-            p = nxt.pending
-            if p is not None and card is not None:    # the card's question, again (no try)
-                again = (self._pending_question(card, p, lang, named=_named_of(sess))
-                         if p.kind != "correction_reask" else None)
-                items = [again or self.prompt(sess, card, lang)]
-                return self._follow_up(req, st, sess, card, items, p)
-            return fd._confirm_ask(req, st, sess, [fd._readback(st, tool)])
-        off = self._confirm_off_script(req, st, sess, tool, res, action)
-        if off is not None:
-            return off
-        if (isinstance(action, Reask) and card is not None and action.slot == CARD_SLOT
-                and nxt.pending is not None):
-            # The corrected card's re-ask, in the card's Gather.
-            return self._reask(req, st, sess, card, action, nxt)
-        flow["pending"] = None
-        if isinstance(action, Reask) and not action.consume:
-            return fd._confirm_ask(req, st, sess, [fd._readback(st, tool)])   # resumes
-        # Reask (an unclear answer, an earlier-flow correction) or anything else: ask again.
-        return fd._confirm_ask(req, st, sess, [fd._say("clarify.yes_no", lang),
-                                               fd._readback(st, tool)])
+    # -- the confirm flow's handlers
 
-    def _correct_card(self, req: http.TwilioRequest, st: CallState, sess: Session, tool: str,
-                      action: ApplyCorrection, cards: tuple[str, ...]) -> str:
-        """The card correction. ``pending_tool.args.to`` is replaced (``callstate.mutate``),
-        the correction journaled, ``slot.corrected`` said with the card's spoken name and
-        the payment read back again. A target other than one of the caller's cards changes
-        nothing and is asked again (fail safe; ``decide`` only corrects owned slots)."""
+    def _c_execute(self, run: _Run, action: Execute) -> str:
+        return self.fd._confirm_execute(run.req, run.st, run.sess, run.confirmed)
+
+    def _c_cancel(self, run: _Run, action: Cancel) -> str:
+        return self.fd._confirm_cancel(run.req, run.st, run.sess, run.confirmed, action.reason)
+
+    def _c_interrupted(self, run: _Run, action: ConfirmInterrupted) -> str:
+        return self.fd._confirm_interrupted(run.req, run.st, run.sess, run.confirmed,
+                                            action.utterance)
+
+    def _c_resume(self, run: _Run, action: Resume) -> str:
+        return self.fd._confirm_ask(run.req, run.st, run.sess, [self.fd._readback(run.st, run.confirmed)])
+
+    def _c_card_selected(self, run: _Run, action: Accept) -> str:
+        """The caller's card: it replaces ``pending_tool.args.to`` and the payment is read back."""
         fd = self.fd
-        flow = sess.flow or {}
-        lang = st.language
-        flow["pending"] = None
-        if action.target != CARD_SLOT or action.value not in cards or not fresh(sess, CARD_SLOT):
-            return fd._confirm_ask(req, st, sess, [fd._say("clarify.yes_no", lang),
-                                                   fd._readback(st, tool)])
-        card = fd._slot(CARD_SLOT)
-        st = fd._set_card(st, tool, action.value)
-        collect(sess, CARD_SLOT, "choice", verified=False)
-        self._log_correction(st, flow, card, of="yes_no", value=action.value,
-                             tries=tries_of(flow, CARD_SLOT))
+        if action.slot != CARD_SLOT:
+            raise RuntimeError("a value accepted in the confirm flow is the card's only")
+        st = fd._set_card(run.st, run.confirmed, action.value)
+        record_collected(run.sess, CARD_SLOT, fd._slot(CARD_SLOT).decl.slot_type,
+                         verified=False)   # correctable in the read-back
+        return fd._confirm_readback(run.req, st, run.sess, run.confirmed)
+
+    def _c_card_corrected(self, run: _Run, action: ApplyCorrection) -> str:
+        """The card correction during the read-back: ``pending_tool.args.to`` is replaced
+        (``callstate.mutate``), the correction journaled, ``slot.corrected`` said with the card's
+        spoken name and the payment read back again."""
+        fd = self.fd
+        lang = run.st.language
+        card = fd._slot(action.target)
+        st = fd._set_card(run.st, run.confirmed, action.value)
+        record_collected(run.sess, card.name, card.decl.slot_type, verified=False)
+        tries = run.step.delta.dialog.tries if run.step.delta.dialog is not None else {}
+        self._log_correction(st, run.sess, card, of=run.slot.name, value=action.value,
+                             tries=int(tries.get(card.name, 0)))
         said = fd._say("slot.corrected", lang, value=self._name(card, action.value, lang))
-        return fd._confirm_readback(req, st, sess, tool, pre=[said])
+        return fd._confirm_readback(run.req, st, run.sess, run.confirmed, pre=[said])
+
+    def _c_card_question(self, run: _Run, action: ConfirmOption | Disambiguate | NotAvailable) -> str:
+        """A question about the card, in the card's Gather. Only on the card question itself may
+        its wording be generated."""
+        flow = run.sess.flow or {}
+        card = self.fd._slot(action.slot)
+        if isinstance(action, NotAvailable):
+            flow["named"] = action.named
+        item = self.wording(run.st, card, action, run.st.language, run.said)
+        _unlist_if_generated(flow, item)
+        return self._follow_up(run.req, run.st, run.sess, card, [item], run.pending)
+
+    def _c_reask(self, run: _Run, action: Reask) -> str:
+        """The card asked again in its Gather, or the read-back after the re-ask's text."""
+        fd = self.fd
+        if action.slot == CARD_SLOT:
+            return self._reask(run.req, run.st, run.sess, fd._slot(CARD_SLOT), action, run.pending,
+                               kind=_ask_kind(run.step))
+        return fd._confirm_ask(run.req, run.st, run.sess,
+                               [self._no_answer(run.sess, fd._slot(action.slot), run.st.language, _ask_kind(run.step)),
+                                fd._readback(run.st, run.confirmed)])
+
+    def _c_repeat(self, run: _Run, action: Repeat) -> str:
+        """The card's question again, with no try: on the card question its pending follow-up, else
+        the question with its keypad menu; during the read-back the corrected card's follow-up, or
+        its question, in the card's Gather."""
+        fd = self.fd
+        lang = run.st.language
+        card = fd._slot(action.slot)
+        p = run.pending
+        if run.slot.name == card.name:
+            again = self._pending_question(card, p, lang, named=_named_of(run.sess)) if p else None
+            if p is not None and again is not None:
+                return self._follow_up(run.req, run.st, run.sess, card, [again], p)
+            items = [self.prompt(run.sess, card, lang)]
+            return fd._reprompt(run.req, run.st, run.sess, card,
+                                self._keypad_menu(run.sess, card, items, None, lang))
+        again = (self._pending_question(card, p, lang, named=_named_of(run.sess))
+                 if p is not None and p.kind != "correction_reask" else None)
+        return self._follow_up(run.req, run.st, run.sess, card,
+                               [again or self.prompt(run.sess, card, lang)], p)
 
     def save(self, sess: Session) -> None:
         self.fd._save(sess)
@@ -1372,10 +1195,98 @@ class Said:
     flow: object = None
 
 
-def _record_values(flow: Mapping[str, Any], slot: SlotSettings) -> Any:
-    """``flow["listed"]``'s values for ``slot`` (a question with nothing pending)."""
-    rec = flow.get("listed")
-    return rec.get("values") if isinstance(rec, Mapping) and rec.get("slot") == slot.name else None
+@dataclass(frozen=True, slots=True)
+class _Run:
+    """One step being executed: the request, the call and session, the slot asked, the step, this
+    answer's wording input and, in the confirm flow, the tool being confirmed."""
+
+    req: http.TwilioRequest
+    st: CallState
+    sess: Session
+    slot: SlotSettings
+    step: Step
+    said: Said | None
+    tool: str | None
+
+    @property
+    def pending(self) -> Pending | None:
+        """The follow-up the step leaves open."""
+        d = self.step.delta.dialog
+        return d.pending if d is not None else None
+
+    @property
+    def confirmed(self) -> str:
+        """The tool the confirm flow confirms."""
+        if self.tool is None:
+            raise RuntimeError("a confirm action outside the confirm flow")
+        return self.tool
+
+
+_Handler = Callable[[SlotFlow, _Run, Any], str]
+
+#: The factor flows' handler of every step action. The confirm flow's own actions never arrive
+#: here; their handler is an error (fail closed: no tool runs from a factor flow).
+FACTOR_HANDLERS: Mapping[type, _Handler] = {
+    KeypadReminder: SlotFlow._f_keypad_reminder,
+    Accept: SlotFlow._f_accept,
+    ReadBack: SlotFlow._f_question,
+    ConfirmOption: SlotFlow._f_question,
+    Disambiguate: SlotFlow._f_question,
+    NotAvailable: SlotFlow._f_question,
+    ApplyCorrection: SlotFlow._f_correction,
+    Reask: SlotFlow._f_reask,
+    Repeat: SlotFlow._f_repeat,
+    Command: SlotFlow._f_command,
+    IntentSwitch: SlotFlow._f_intent_switch,
+    GiveUp: SlotFlow._f_give_up,
+    Execute: SlotFlow._not_in_flow,
+    Cancel: SlotFlow._not_in_flow,
+    ConfirmInterrupted: SlotFlow._not_in_flow,
+    Resume: SlotFlow._not_in_flow,
+}
+
+#: The confirm flow's handler of every step action. The collector ends the flow itself on an
+#: off-script turn (:class:`Cancel`, :class:`ConfirmInterrupted`), so the factor flows' command,
+#: switch and give-up actions never arrive here; nor a read-back or a keypad reminder.
+CONFIRM_HANDLERS: Mapping[type, _Handler] = {
+    Execute: SlotFlow._c_execute,
+    Cancel: SlotFlow._c_cancel,
+    ConfirmInterrupted: SlotFlow._c_interrupted,
+    Resume: SlotFlow._c_resume,
+    Accept: SlotFlow._c_card_selected,
+    ApplyCorrection: SlotFlow._c_card_corrected,
+    ConfirmOption: SlotFlow._c_card_question,
+    Disambiguate: SlotFlow._c_card_question,
+    NotAvailable: SlotFlow._c_card_question,
+    Reask: SlotFlow._c_reask,
+    Repeat: SlotFlow._c_repeat,
+    ReadBack: SlotFlow._not_in_flow,
+    Command: SlotFlow._not_in_flow,
+    IntentSwitch: SlotFlow._not_in_flow,
+    GiveUp: SlotFlow._not_in_flow,
+    KeypadReminder: SlotFlow._not_in_flow,
+}
+
+
+def _ask_kind(step: Step) -> AskKind:
+    """``noInput`` for an answer with no keys and no words, else ``noMatch``."""
+    log = step.log
+    return "noInput" if log.digit_count == 0 and not log.speech_present else "noMatch"
+
+
+def _pending_of(raw: object, value: str | None, *, strict: bool = False) -> Pending | None:
+    """The stored follow-up question ``raw`` with ``value`` as its value. Unreadable: ``None``, or
+    with ``strict`` the error, for the caller to log."""
+    if not isinstance(raw, Mapping):
+        return None
+    try:
+        return Pending(kind=raw["kind"], slot=str(raw["slot"]), option=raw.get("option"),
+                       candidates=tuple(raw.get("candidates") or ()), sealed_value=value,
+                       listed=tuple(raw.get("listed") or ()))
+    except (KeyError, TypeError, ValueError):
+        if strict:
+            raise
+        return None
 
 
 def _valid_listed(vals: Any) -> tuple[str, ...]:
@@ -1402,10 +1313,6 @@ def _unlist_if_generated(flow: Mapping[str, Any], item: tuple[Any, Spoken]) -> N
         pending["listed"] = []
 
 
-def _may_generate(slot: SlotSettings) -> bool:
-    """Generative wording only on a non-sensitive choice slot (the frozen mode already says
-    so; checked again with the running policy, fail closed)."""
-    return slot.decl.slot_type == "choice" and not slot.sensitive
 
 
 def _allowed(action: ConfirmOption | Disambiguate | NotAvailable) -> tuple[str, ...]:
@@ -1418,32 +1325,6 @@ def _allowed(action: ConfirmOption | Disambiguate | NotAvailable) -> tuple[str, 
         return tuple(action.candidates)
     return (action.named, *action.on_file)
 
-
-def _no_decrease(flow: Mapping[str, Any], tries: Mapping[str, int]) -> dict[str, int]:
-    """The next ``flow["tries"]``: ``decide``'s counts, never below the stored ones."""
-    old = flow.get("tries")
-    out = {k: int(v) for k, v in old.items()} if isinstance(old, Mapping) else {}
-    for k, v in tries.items():
-        out[k] = max(out.get(k, 0), int(v))
-    return out
-
-
-def _clarify_key(slot: SlotSettings) -> Any:
-    t = slot.decl.slot_type
-    return {"digits": "clarify.digits", "choice": "clarify.choice",
-            "yes_no": "clarify.yes_no"}.get(t, "prompt")
-
-
-def _asked_by(action: Action | None) -> str:
-    if isinstance(action, ReadBackDigits):
-        return "confirm_digits"
-    if isinstance(action, ConfirmOption):
-        return "confirm_option"
-    if isinstance(action, Disambiguate):
-        return "disambiguate"
-    if isinstance(action, NotAvailable):
-        return "not_available"
-    return "none"
 
 
 def _named_of(sess: Session) -> str | None:

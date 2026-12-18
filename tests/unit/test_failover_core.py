@@ -437,15 +437,6 @@ def test_the_backstop_counts_from_the_mark_and_waits_while_the_fleet_shows_it() 
     assert [(c.entry, c.cause) for c in fleet_back] == [(1, "fleet")]
 
 
-def test_mark_available_returns_an_unavailable_entry() -> None:
-    fs, clock = make()
-    fs.record(0, UNAVAILABLE, now=clock.t)
-    change = fs.mark_available(0, now=clock.t + 5)
-    assert change is not None and (change.old, change.new, change.cause) == (UNAV, HEALTHY, "check")
-    assert fs.choose(now=clock.t + 5) == 0
-    assert fs.mark_available(0, now=clock.t + 6) is None  # already available
-
-
 # --- idle reset and bounded memory ------------------------------------------------
 
 

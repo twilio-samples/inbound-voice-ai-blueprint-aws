@@ -19,7 +19,7 @@ from owlbank.slots import (
     FakeResolver,
     Resolution,
     ResolverOutput,
-    SlotDecl,
+    Decl,
     commands_from_catalog,
     hints,
     make_context,
@@ -27,9 +27,10 @@ from owlbank.slots import (
     normalize,
     resolve,
     spoken_digits,
-    validate,
 )
 from owlbank.slots.normalize import parse_amount
+from owlbank.slots.types.base import TypeCtx
+from owlbank.slots.types.registry import REGISTRY
 
 CATALOG = json.loads(
     (Path(__file__).resolve().parents[2] / "data" / "prompt_catalog.json").read_text()
@@ -45,15 +46,14 @@ def commands(lang: str) -> dict[str, str]:
     return commands_from_catalog(CATALOG["entries"], lang)
 
 
-ACCOUNT = SlotDecl(
+ACCOUNT = Decl(
     slot_type="choice",
     constraints={"options": [
         {"value": "checking", "labelKey": "account.checking"},
         {"value": "savings", "labelKey": "account.savings"},
     ]},
-    prompt_key="balance.which_account",
 )
-ACCOUNT3 = SlotDecl(
+ACCOUNT3 = Decl(
     slot_type="choice",
     constraints={"options": [
         {"value": "checking", "labelKey": "account.checking"},
@@ -61,23 +61,23 @@ ACCOUNT3 = SlotDecl(
         {"value": "credit_card", "labelKey": "account.credit_card"},
     ]},
 )
-ZIP = SlotSettings(name="zip", decl=SlotDecl.from_json({
+ZIP = SlotSettings(name="zip", decl=Decl.from_json({
     "slotType": "digits", "constraints": {"length": 5}, "labelKey": "label.zip",
-    "promptKey": "factor.zip", "maxRetries": 1,
+    "maxRetries": 1,
 }), is_factor=True, sensitive=True)
-SSN4 = SlotSettings(name="ssn4", decl=SlotDecl("digits", {"length": 4}, "label.ssn4", "factor.ssn4"),
+SSN4 = SlotSettings(name="ssn4", decl=Decl("digits", {"length": 4}, "label.ssn4"),
                     is_factor=True, sensitive=True)
-PIN = SlotDecl("digits", {"minLength": 4, "maxLength": 6}, None, None)
-YES_NO = SlotDecl("yes_no")
-AMOUNT = SlotDecl("amount", {"min": "1", "max": "5000", "currency": "USD"})
-DATE = SlotDecl("date", {"min": "2026-10-12", "max": "2027-01-31"})
+PIN = Decl("digits", {"minLength": 4, "maxLength": 6}, None)
+YES_NO = Decl("yes_no")
+AMOUNT = Decl("currency", {"min": "1", "max": "5000", "currency": "USD"})
+DATE = Decl("date", {"min": "2026-10-12", "max": "2027-01-31"})
 
 QUESTION = "Which account, checking or savings?"
 
 
 def settings(slot):
     """``resolve`` takes slot settings: a bare declaration is a non-factor, non-sensitive slot."""
-    if isinstance(slot, SlotDecl):
+    if isinstance(slot, Decl):
         return SlotSettings(name="slot", decl=slot, is_factor=False, sensitive=False)
     return slot
 
@@ -204,7 +204,7 @@ def test_no_input_is_none():
 
 
 def test_hints_are_catalog_labels():
-    assert hints(ACCOUNT3, texts("es-US")) == ["cheques", "ahorros", "tarjeta de crédito"]
+    assert hints(ACCOUNT3, texts("es-US"), date(2026, 12, 9)) == ["cheques", "ahorros", "tarjeta de crédito"]
 
 
 @pytest.mark.parametrize("speech", ["my savings account", "Savings, please.", "the savings one"])
@@ -334,7 +334,7 @@ def test_amount_bounds_and_dtmf():
     r = run(AMOUNT, speech="nine thousand nine hundred ninety nine dollars", resolver=fake)
     assert r.match == "none"  # over max; an amount is never taken from the model (fail closed)
     assert run(AMOUNT, digits="25*50").value == "25.50"
-    assert validate(AMOUNT, "12.345") is None
+    assert REGISTRY["currency"].canon("12.345", "speech", AMOUNT, TypeCtx(lang="en-US", today=TODAY)) is None
     assert parse_amount(normalize("two five", "en-US"), "en-US") is None
 
 
@@ -387,10 +387,11 @@ def test_sensitive_off_script_reaches_the_resolver_unredacted(speech, lang):
 
 
 def test_sensitive_resolver_numeric_value_needs_grounding():
-    # Rewritten: the resolver saw the
-    # digits, so its value counts when the caller said it (ordered subsequence, exact length), and
-    # never otherwise. For a factor and a sensitive slot alike. ("and" splits the run: without
-    # it the parser reads "one, one two three four" itself, dropping the leading one.)
+    # The resolver saw the digits, so its value counts when it is built from the caller's number
+    # runs (exact length), and never otherwise. For a factor and a sensitive slot alike. The words
+    # are one run, 11234 ("one, one two" and "three four" split at "and"), and 1234 is a trailing
+    # part of it. "and" keeps the parser from reading the value itself, so the model's answer is
+    # what is tested.
     speech = "it is, uh, the usual one, one two and three four I think"
     for slot in (SSN4, SlotSettings(name="ssn4", decl=SSN4.decl, is_factor=True, sensitive=False),
                  SlotSettings(name="pin", decl=SSN4.decl, is_factor=False, sensitive=True)):
@@ -427,7 +428,7 @@ def test_resolution_invariants():
     with pytest.raises(ValueError):
         Resolution("exact", "classifier")  # type: ignore[arg-type]
     with pytest.raises(ValueError):
-        SlotDecl("address")
+        Decl("address")
 
 
 # ------------------------------------------------- AI-bound text
@@ -439,7 +440,9 @@ ACCOUNT_SENSITIVE = SlotSettings(name="account", decl=ACCOUNT, is_factor=False, 
 
 
 @pytest.mark.parametrize("speech,want", [
-    ("yes my last four are 1234", "yes my last four are [ssn4]"),
+    # A sensitive slot hides every lone number word, "four" in "last four" too, whatever the value.
+    ("yes my last four are 1234", "yes my last [ssn4] are [ssn4]"),
+    ("yes my last four are 1235", "yes my last [ssn4] are [ssn4]"),
     ("one, uh, two three four", "[ssn4], uh, [ssn4]"),
     ("1 2, no, 1234", "[ssn4], no, [ssn4]"),
     ("the last four 1111", "the last [ssn4]"),
@@ -468,7 +471,7 @@ def test_sensitive_resolver_value_placeholder_from_grounding():
     speech = "yes my last four are 1234, and what's my balance?"
     r = run(SSN4, speech=speech, resolver=FakeResolver([out("intent_switch", "1234")]))
     assert (r.match, r.value, r.source) == ("inferred", "1234", "model")
-    assert r.utterance_for_ai == "yes my last four are [ssn4], and what's my balance?"
+    assert r.utterance_for_ai == "yes my last [ssn4] are [ssn4], and what's my balance?"
 
 
 def test_keypad_value_with_speech_uses_the_fallback():
@@ -508,21 +511,58 @@ def test_sensitive_choice_span():
     ("Es uno dos tres cuatro", "es-US", (0,)),
 ])
 def test_digits_parse_reports_value_runs(speech, lang, runs):
-    from owlbank.slots import parse_speech, parse_speech_located
-    got = parse_speech_located(SSN4.decl, speech, lang)
-    assert got.value == parse_speech(SSN4.decl, normalize(speech, lang), lang) == "1234"
+    got = REGISTRY["digits"].parse_speech(speech, SSN4.decl, TypeCtx(lang=lang, today=TODAY))
+    assert got is not None and got.value == "1234"
     assert (got.value_runs, got.span) == (runs, None)
 
 
 def test_yes_no_and_choice_parse_report_span():
-    from owlbank.slots import parse_speech_located
-    got = parse_speech_located(YES_NO, "Well, yeah.", "en-US")
-    assert got.value == "yes" and "Well, yeah."[slice(*got.span)] == "yeah"
-    got = parse_speech_located(ACCOUNT, "the savings one", "en-US", labels=texts("en-US"))
-    assert got.value == "savings" and "the savings one"[slice(*got.span)] == "savings"
+    got = REGISTRY["yes_no"].parse_speech("Well, yeah.", YES_NO, TypeCtx(lang="en-US", today=TODAY))
+    assert got is not None and got.value == "yes" and got.span is not None
+    assert "Well, yeah."[slice(*got.span)] == "yeah"
+    got = REGISTRY["choice"].parse_speech("the savings one", ACCOUNT,
+                                          TypeCtx(lang="en-US", today=TODAY, labels=texts("en-US")))
+    assert got is not None and got.value == "savings" and got.span is not None
+    assert "the savings one"[slice(*got.span)] == "savings"
 
 
 def test_amount_parse_is_not_located():
-    from owlbank.slots import parse_speech_located
-    got = parse_speech_located(AMOUNT, "two hundred fifty dollars", "en-US")
-    assert (got.value, got.value_runs, got.span) == ("250", None, None)
+    got = REGISTRY["currency"].parse_speech("two hundred fifty dollars", AMOUNT, TypeCtx(lang="en-US", today=TODAY))
+    assert got is not None and (got.value, got.value_runs, got.span) == ("250.00", None, None)
+
+
+# ---------------------------------------------------------- value read-back from the resolver
+
+
+def test_a_casual_amount_grounds_from_the_model_and_is_read_back():
+    from owlbank.slots.dialog import ReadBack, Turn, decide
+
+    fake = FakeResolver([out("inferred", "120")])
+    r = run(AMOUNT, speech="let's do like a hundred and twenty bucks", resolver=fake)
+    assert (r.match, r.source, r.value) == ("inferred", "model", "120.00")
+    s = settings(AMOUNT)
+    t = Turn(slot=s, mode="assisted", tries={}, pending=None, collected=(), earlier_strikes=0,
+             owned=frozenset({s.name}), settings={}, caller_options={})
+    assert decide(t, r, known=(), caller=())[0] == ReadBack("slot", "120.00", "120 dollars",
+                                                            "confirm_value")
+
+
+@pytest.mark.parametrize("model_value,grounds", [("200.00", True), ("300.00", True), ("500.00", False)])
+def test_a_corrected_amount_grounds_one_stated_value_never_their_sum(model_value, grounds):
+    fake = FakeResolver([out("exact", model_value)])
+    r = run(AMOUNT, speech="three hundred, no, make it two hundred", resolver=fake)
+    assert (r.value == model_value) is grounds
+    if not grounds:
+        assert r.value is None
+
+
+def test_a_wavering_yes_with_a_model_yes_is_asked_again():
+    from owlbank.slots.dialog import Reask, Turn, decide
+
+    fake = FakeResolver([out("exact", "yes")])
+    r = run(YES_NO, speech="no, actually wait, yes, do it", resolver=fake)
+    assert len(fake.calls) == 1
+    s = settings(YES_NO)
+    t = Turn(slot=s, mode="assisted", tries={}, pending=None, collected=(), earlier_strikes=0,
+             owned=frozenset({s.name}), settings={}, caller_options={})
+    assert decide(t, r, known=(), caller=())[0] == Reask("yes_no", "slot")

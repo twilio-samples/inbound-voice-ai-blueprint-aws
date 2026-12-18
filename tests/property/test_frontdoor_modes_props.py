@@ -19,20 +19,23 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date
 from dataclasses import replace
 from typing import Any
 
 from hypothesis import HealthCheck, event, given, settings
 from hypothesis import strategies as st
 
-import lambdas.frontdoor.slotflow as fd_slotflow
+from owlbank.slots import collector as slot_collector
 from lambdas.frontdoor import handler
 from owlbank import segments
+from owlbank.catalog import PromptCatalog
 from owlbank.policy import Policy
 from owlbank.slots import BedrockResolver, FakeResolver, ResolverOutput, client_for_budget, normalize
 from owlbank.slots.grounding import digit_stream, is_ordered_subsequence
 from owlbank.slots.modes import restrict
 from owlbank.slots.resolver import request_payload
+from owlbank.slots.resolver_texts import catalog_texts, choice_option_values
 from tests.component.test_frontdoor_caller_id_trust import S, Z, confirm_handoff, to_level3
 from tests.component.test_frontdoor_support import DATA, OTP, THOMAS, Harness, build, sid
 
@@ -40,6 +43,8 @@ PROPS = settings(max_examples=60, deadline=None,
                  suppress_health_check=[HealthCheck.too_slow, HealthCheck.function_scoped_fixture])
 MODES = ("deterministic", "assisted", "generative")
 SEED = json.loads((DATA / "policy.json").read_text())
+_SEED_POLICY = Policy.from_dict(SEED)
+CHOICE_OPTIONS = choice_option_values(_SEED_POLICY.slot(n) for n in _SEED_POLICY.slots())
 WORDS = ["um", "yes", "no", "agent", "repeat", "my", "zip", "is", "what's", "balance", "nine",
          "four", "one", "oh", "five", "two", "three", "actually", "please", "the", "code"]
 
@@ -136,14 +141,14 @@ def test_each_answer_uses_the_frozen_mode_restricted_by_the_running_ceiling(defa
     if frozen == "generative":
         frozen = "assisted"
     used: list[str] = []
-    real = fd_slotflow.resolve
+    real = slot_collector.resolve
 
     def spy(*a: Any, **k: Any) -> Any:
         used.append(k["mode"])
         return real(*a, **k)
 
     call = sid(2)
-    fd_slotflow.resolve = spy  # type: ignore[assignment]
+    slot_collector.resolve = spy  # type: ignore[assignment]
     try:
         h.start(call, THOMAS)
         now = ceiling
@@ -161,7 +166,7 @@ def test_each_answer_uses_the_frozen_mode_restricted_by_the_running_ceiling(defa
                 assert used[n:] == [restrict(frozen, now)], (default, ceiling, steps)
                 event(f"mode {used[-1]}")
     finally:
-        fd_slotflow.resolve = real  # type: ignore[assignment]
+        slot_collector.resolve = real  # type: ignore[assignment]
         segments.clear_sensitive(call)
 
 
@@ -249,11 +254,20 @@ def test_the_request_holds_no_collected_value_record_field_or_token(words, out, 
     st_ = h.state(call)
     if st_.sealed_token:
         secrets.add(st_.sealed_token)
+    catalog = PromptCatalog.from_dict(json.loads((DATA / "prompt_catalog.json").read_text(encoding="utf-8")))
     for req in fake.requests:
-        payload = json.dumps(request_payload(req), ensure_ascii=False)
+        doc = request_payload(req)
+        payload = json.dumps(doc, ensure_ascii=False)
         for s in secrets - {None}:
             assert s not in payload, (at, s)
-        assert not re.search(r"\d{4,}", payload), payload   # no value of any factor
+        # The notes and worked examples are the seeded catalog's fictional text, exactly; every
+        # other field holds no run of four digits, so no value of any factor.
+        texts, _ = catalog_texts(catalog, req.language, today=date.today(), choice_options=CHOICE_OPTIONS)
+        assert doc.pop("language_notes", "") == texts.language_notes
+        examples = doc.pop("examples", [])
+        assert examples == [e.to_doc() for e in texts.type_examples.get(req.slot.slot_type, ())]
+        rest = json.dumps(doc, ensure_ascii=False)
+        assert not re.search(r"\d{4,}", rest), rest
         # The read-back's card is a collected slot of the confirm flow: its name only.
         assert {c.name for c in req.collected} <= {"zip", "ssn4", "otp", "card"}
         event(f"request at {at}")

@@ -136,7 +136,7 @@
    "Type": "AWS::CloudWatch::Alarm"
   },
   "ApiAccountA18C9B29": {
-   "DeletionPolicy": "Delete",
+   "DeletionPolicy": "Retain",
    "DependsOn": [
     "ApiF70053CD"
    ],
@@ -149,10 +149,10 @@
     }
    },
    "Type": "AWS::ApiGateway::Account",
-   "UpdateReplacePolicy": "Delete"
+   "UpdateReplacePolicy": "Retain"
   },
   "ApiCloudWatchRole73EC6FC4": {
-   "DeletionPolicy": "Delete",
+   "DeletionPolicy": "Retain",
    "Properties": {
     "AssumeRolePolicyDocument": {
      "Statement": [
@@ -204,7 +204,7 @@
     ]
    },
    "Type": "AWS::IAM::Role",
-   "UpdateReplacePolicy": "Delete"
+   "UpdateReplacePolicy": "Retain"
   },
   "ApiDeploymentB17BE62D4e1f69d00bb1813f0adcc3bea5a96762": {
    "DependsOn": [

@@ -19,8 +19,9 @@ with ``log_caught(..., decision="withhold_texts")``, once per failed try. A tran
 retried on later loads, at most :data:`UNSEAL_TRIES` tries per blob per call; a non-transient one
 never. A later successful unseal does not clear *unverifiable* (it stays until :func:`forget`).
 
-**Yes/no and choice answers.** A ``yes_no`` or ``choice`` value ("yes", "checking") is sealed
-but never registered, here or on restore: scrubbing the word from every later log line would mangle
+**Common-word answers.** A value of a type that isn't registered by exact value
+(``SlotType.registers_exact_value`` false: yes/no, choice; "yes", "checking") is sealed but never
+registered, here or on restore: scrubbing the word from every later log line would mangle
 them, and the answering turn is already protected by :func:`placeholder_text`.
 ``sensitive_scrub_skipped`` is logged with ``reason=slot_type`` (once per slot per call in this
 process).
@@ -50,21 +51,18 @@ from owlbank.callstate import F_SEALED_SENSITIVE, MAX_SEALED_SENSITIVE, CallStat
 from owlbank.obs import emit, log_caught
 from owlbank.segments import clear_sensitive, contains_value, register_sensitive, value_spans
 from owlbank.slots.normalize import number_runs
+from owlbank.slots.types.registry import REGISTRY
 from owlbank.store import Store
 from owlbank.token_seal import Sealer, UnsealError
 
 if TYPE_CHECKING:
     from owlbank.slot_policy import SlotSettings
 
-__all__ = ["remember", "restore", "recall", "is_unverifiable", "forget", "placeholder_text",
-           "UNREGISTERED_SLOT_TYPES"]
+__all__ = ["remember", "restore", "recall", "is_unverifiable", "forget", "placeholder_text"]
 
 log = logging.getLogger(__name__)
 
 _RECORD_VERSION = 1
-
-#: Slot types whose values are sealed but never registered for the exact-value scrub.
-UNREGISTERED_SLOT_TYPES: frozenset[str] = frozenset({"yes_no", "choice"})
 
 
 @dataclass
@@ -134,9 +132,11 @@ def _skip(call_sid: str, slot: str, reason: str) -> None:
 
 
 def _register(call_sid: str, slot: str, slot_type: str | None, value: str) -> None:
-    """Register ``value`` for the scrub, or log why not once per (call, slot): a ``yes_no`` or
-    ``choice`` slot, or a value under ``MIN_SENSITIVE_LEN``."""
-    if slot_type in UNREGISTERED_SLOT_TYPES:
+    """Register ``value`` for the scrub, or log why not once per (call, slot): a slot whose type
+    isn't registered by exact value (its values are common words, such as "yes" or an option name),
+    or a value under ``MIN_SENSITIVE_LEN``."""
+    t = REGISTRY.get(slot_type) if slot_type is not None else None
+    if t is not None and not t.registers_exact_value:
         _skip(call_sid, slot, "slot_type")
         return
     try:
@@ -150,9 +150,9 @@ def remember(store: Store, sealer: Sealer, call_sid: str, value: str, *, slot: s
     """Register ``value`` (a sensitive slot's accepted value) in this process, seal it with the
     ``call_sid`` context and append it to call state's ``sealed_sensitive`` (``callstate.mutate``).
 
-    ``slot_type`` is the slot's type (``SlotSettings.decl.slot_type``): a ``yes_no`` or
-    ``choice`` value is sealed but not registered, here or by :func:`restore`. Without it the
-    value is registered (as for a ``digits`` slot).
+    ``slot_type`` is the slot's type (``SlotSettings.decl.slot_type``): a value of a type that
+    isn't registered by exact value is sealed but not registered, here or by :func:`restore`.
+    Without a type, or with an unregistered one, the value is registered (fail closed: scrubbed).
 
     Returns ``True`` once the value is in the call state (also when this process already knew it
     was), ``False`` when the field is full: then an ERROR naming the field is logged, nothing is
@@ -277,7 +277,6 @@ def forget(call_sid: str) -> None:
 _PLACEHOLDER_LANGS = ("en", "es")
 #: What may stand between two tokens that collapse into one: whitespace or punctuation only.
 _GAP_RE = re.compile(r"[\W_]*")
-_SPAN_TYPES = frozenset({"yes_no", "choice"})
 
 
 def placeholder_text(speech: str, slot: SlotSettings, value: str | None, *,
@@ -295,10 +294,16 @@ def placeholder_text(speech: str, slot: SlotSettings, value: str | None, *,
        counts as k) or reads as 2 or more digits ("fifteen": no run of 2 or more digits survives), or its
        index is in ``value_runs`` (it supplied digits of the value), or its digits
        can't be read (fail closed).
-    2. Fallback, when ``value`` is set but ``value_runs`` is ``None`` (a keypad value with speech):
-       every one-token run whose digit occurs in ``value`` becomes the token too.
-    3. ``yes_no`` and ``choice``: ``span`` (the matched phrase) becomes the token; with a value but
-       no span (a resolver value) the whole utterance does.
+    2. When ``value`` is set on a slot whose type isn't span-masked, every number run
+       becomes the token, one-token runs too, whatever their digit, whether or not ``value_runs``
+       is given. Single digits of an abandoned attempt ("one then two then three then four. no
+       wait. one then two then three then five") are hidden, and which lone words are hidden
+       never depends on the value, so the text says nothing about which digits it holds.
+    3. A span-masked type (``SlotType.span_masked``): ``span`` (the matched phrase) becomes the
+       token; with a value but no span (a resolver value) the whole utterance does. A type that
+       ``masks_unparsed_whole`` (a date) has the whole utterance replaced with no value either:
+       no parse located the answer's words, and a number-run mask would leave a date's month
+       and day words behind.
     4. The value itself, wherever it occurs (case, spaces and hyphens ignored, on word boundaries;
        :func:`owlbank.segments.contains_value`). If it still matches after the replacements (an
        NFKC form), the whole utterance becomes the token.
@@ -311,19 +316,19 @@ def placeholder_text(speech: str, slot: SlotSettings, value: str | None, *,
     """
     text = unicodedata.normalize("NFC", speech)
     token = f"[{slot.name}]"
-    slot_type = slot.decl.slot_type
-    if slot_type in _SPAN_TYPES and value is not None and span is None:
+    t = REGISTRY.get(slot.decl.slot_type)
+    by_span = t is not None and t.span_masked
+    if span is None and (by_span and value is not None or t is not None and t.masks_unparsed_whole):
         return token
     located = frozenset(value_runs) if value_runs is not None else None
-    value_digits = frozenset(c for c in value if c.isdigit()) if value else frozenset()
+    every_run = every_run or (value is not None and not by_span)
     cut: list[tuple[int, int]] = []
     for i, run in enumerate(number_runs(text, _PLACEHOLDER_LANGS)):
         digits = run.digits
         if (every_run or run.tokens >= 2 or digits is None or len(digits) >= 2
-                or (located is not None and i in located)
-                or (located is None and value is not None and digits in value_digits)):
+                or (located is not None and i in located)):
             cut.append((run.start, run.end))
-    if span is not None and slot_type in _SPAN_TYPES:
+    if span is not None and by_span:
         start, end = max(0, span[0]), min(len(text), span[1])
         if start < end:
             cut.append((start, end))

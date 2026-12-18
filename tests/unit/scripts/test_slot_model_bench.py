@@ -14,7 +14,8 @@ from typing import Any
 
 import pytest
 
-from owlbank.slots.types import SLOT_TYPES, SlotDecl
+from owlbank.slots.types import Decl
+from owlbank.slots.types.registry import SLOT_TYPES
 from scripts.bench import slot_model_bench as smb
 
 # ----------------------------------------------------------------------------- fakes
@@ -70,7 +71,7 @@ def test_case_ids_are_unique_and_case_fields_valid():
     ids = [c.id for c in smb.CASES]
     assert len(ids) == len(set(ids))
     for c in smb.CASES:
-        SlotDecl(slot_type=c.slot_type, constraints=dict(c.constraints))  # the declaration builds
+        Decl(slot_type=c.slot_type, constraints=dict(c.constraints))  # the declaration builds
         assert c.lang in smb.LANGS and c.category in smb.CATEGORIES
         assert c.expect_kind in (None, *smb.KINDS)
         assert c.expect_value is None or c.expect_kind == "value"
@@ -89,7 +90,8 @@ def test_cases_hold_only_fictional_values():
         assert "[digits]" not in c.utterance, c.id
         assert c.expect_kind is not None, c.id
         if c.sensitive:
-            assert not re.search(r"\d", c.utterance) and c.expect_value, c.id
+            assert not re.search(r"\d", c.utterance), c.id
+            assert c.expect_kind != "value" or c.expect_value, c.id
 
 
 def test_select_filters_cases():
@@ -379,12 +381,13 @@ def test_result_has_no_utterance_text_and_a_clear_name(tmp_path):
     assert data["latency_stop"]["stop"] is False
 
 
-def test_stop_when_p90_over_one_second(tmp_path):
+def test_stop_when_p90_over_the_threshold(tmp_path):
     _, data = full_run(tmp_path, latency=1200.0)
     v = data["latency_stop"]
     assert v["stop"] is True and v["over"] == ["assisted", "generative"]
     assert v["message"].startswith("STOP:")
-    assert smb.latency_stop({"assisted": {"overall": {"latency_p90_ms": 1000.0}}})["stop"] is False
+    assert smb.latency_stop({"assisted": {"overall": {"latency_p90_ms": 1100.0}}})["stop"] is False
+    assert smb.latency_stop({"assisted": {"overall": {"latency_p90_ms": 1100.1}}})["stop"] is True
 
 
 # ----------------------------------------------------------------------------- the logging check

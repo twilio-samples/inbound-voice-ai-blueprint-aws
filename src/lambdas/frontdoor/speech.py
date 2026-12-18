@@ -13,6 +13,10 @@ from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
+from owlbank.slots.types.digits import digits_words
+
+__all__ = ["MAX_AMOUNT", "digits_words", "en_number", "es_number", "money_words"]
+
 MAX_AMOUNT = Decimal("999999999.99")
 
 _EN_ONES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
@@ -146,11 +150,3 @@ def money_words(amount: str | Decimal, lang: str) -> str:
     if cents:
         return en_unit(cents, "cent", "cents")
     return en_unit(dollars, "dollar", "dollars")
-
-
-def digits_words(digits: str, lang: str) -> str:
-    """Read digits one at a time: ``"4821"`` -> "four, eight, two, one"."""
-    if not digits.isascii() or not digits.isdigit():
-        raise ValueError("digits only")
-    ones = _ES_ONES if _family(lang) == "es" else _EN_ONES
-    return ", ".join(ones[int(d)] for d in digits)

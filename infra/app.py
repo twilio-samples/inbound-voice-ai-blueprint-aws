@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 Twilio Inc.
+# SPDX-License-Identifier: MIT
 """CDK entry point: ``uv run python app.py`` synthesizes to ``cdk.out``. Never deploys."""
 
 import owlbank_infra.node_bootstrap  # noqa: F401  (puts the bundled node on PATH before aws_cdk loads)

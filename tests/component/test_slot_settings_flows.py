@@ -235,7 +235,7 @@ def test_a_request_with_a_value_only_the_resolver_finds_is_still_the_answer(
     assert st.level == 2 and "ssn4" in st.factors_verified
     (ssn,) = [r for r in turns if r.value == SSN4]
     assert (ssn.match, ssn.source, ssn.model) == ("inferred", "model", "ok")
-    assert ssn.utterance_for_ai == "yes my last four are [ssn4], and what's my balance?"
+    assert ssn.utterance_for_ai == "yes my last [ssn4] are [ssn4], and what's my balance?"
     assert [op for _, op in sw.world.lam.calls].count("get_balance") == 0  # not carried on
     assert len(st.sealed_sensitive) == 1
     _assert_clean(sw, logs, sid, {SSN4, OTP})

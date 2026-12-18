@@ -114,8 +114,8 @@ def test_a_sensitive_turn_is_logged_with_its_placeholder_and_no_value_anywhere(c
         assert h.state(call).level == 2                   # verified by the model's value
         (line,) = [a for a in _answers(caplog.records) if a["factor"] == "ssn4"]
         speech = line["speech"]
-        # The engine's placeholder text, fail closed: "first two" reads as a number run too.
-        assert speech == "the [ssn4] are [ssn4] and then the last two after that are [ssn4]"
+        # The engine's placeholder text: every number word goes, "first two" and "last two" too.
+        assert speech == "the [ssn4] are [ssn4] and then the last [ssn4] after that are [ssn4]"
         assert "one one" not in speech and S not in speech
         # The raw records (before the log handler's scrub) and the written lines: no value.
         assert_no_leak(h, caplog.records, all_fixture_factor_values() | h.sent_factors | {S})
@@ -290,7 +290,7 @@ def test_a_sensitive_turn_is_redacted_after_its_placeholder(caplog) -> None:
         _to_ssn_prompt(h, call)
         _speak(h, call, f"Thomas here, {SSN_WORDS}")
         (line,) = [a for a in _answers(caplog.records) if a["factor"] == "ssn4"]
-        assert line["speech"] == ("[NAME] here, the [ssn4] are [ssn4] and then the last two "
+        assert line["speech"] == ("[NAME] here, the [ssn4] are [ssn4] and then the last [ssn4] "
                                   "after that are [ssn4]")
     finally:
         segments.clear_sensitive(call)

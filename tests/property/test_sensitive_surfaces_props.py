@@ -37,7 +37,7 @@ from unittest import mock
 from hypothesis import HealthCheck, assume, event, example, given, settings
 from hypothesis import strategies as st
 
-import lambdas.frontdoor.slotflow as fd_slotflow
+from owlbank.slots import collector as slot_collector
 from lambdas.context_api.handler import build_timeline
 from lambdas.frontdoor.app import FrontDoor
 from owlbank import segments
@@ -83,14 +83,14 @@ def _plain_agent() -> Iterator[None]:
 @contextmanager
 def _answering_turns() -> Iterator[list[Any]]:
     results: list[Any] = []
-    real = fd_slotflow.resolve
+    real = slot_collector.resolve
 
     def spy(*a: Any, **k: Any) -> Any:
         out = real(*a, **k)
         results.append((a[0], out))
         return out
 
-    with mock.patch.object(fd_slotflow, "resolve", spy):
+    with mock.patch.object(slot_collector, "resolve", spy):
         yield results
 
 
@@ -286,7 +286,10 @@ def test_answering_turn_of_a_non_sensitive_slot_is_the_callers_words(
 SHORT_ZIP = policy_doc(slots__zip__sensitive=True, factors__zip__constraints={"length": 3})
 
 
-_SIZE_FIELD = re.compile(r'"event_bytes": \d+')
+# Measurements (sizes, timings, token and character counts) are numbers the run produces, not the
+# caller's; a 3-digit one can equal the value by chance, more often under load, so they're dropped
+# before counting. A value field is a string, so no leak hides behind this.
+_SIZE_FIELD = re.compile(r'"(?:event_bytes|[a-z_]*_ms|ms_[a-z_]*|[a-z_]*_s|[a-z_]*_tokens|[a-z_]*_chars)": \d+')
 
 
 def _short_call(value: str, form: str, scan: str) -> tuple[dict[str, int], dict[str, Any]]:
@@ -549,7 +552,7 @@ class WordsResolver(FakeResolver):
         self.by_words = by_words
 
     def resolve(self, req: Any, *, budget_ms: int, generative: bool,
-                flow: str | None = None) -> ResolverOutput:
+                flow: str | None = None, debug: bool = False) -> ResolverOutput:
         super().resolve(req, budget_ms=budget_ms, generative=generative, flow=flow)
         return next((o for w, o in self.by_words if w in req.utterance), self.default)
 
@@ -665,9 +668,9 @@ def test_phase2_no_sensitive_value_on_any_surface_whatever_the_resolver_returns(
             # What this run reached (``--hypothesis-show-statistics``).
             keys = set(sw.world.prompt_keys(sid_))
             event(f"mode {plan['mode']}")
-            for key in ("prompt.card", "confirm.make_payment", "slot.corrected",
+            for key in ("confirm.card", "confirm.make_payment", "slot.corrected",
                         "slot.corrected_sensitive", "slot.confirm_digits", "slot.disambiguate",
-                        "slot.confirm_option", "factor.otp"):
+                        "slot.confirm_option", "stepup.otp"):
                 if key in keys:
                     event(f"reached {key}")
             if any(e.get("generated") for e in sw.world.journal(sid_)):

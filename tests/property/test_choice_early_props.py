@@ -21,14 +21,9 @@ from hypothesis import strategies as st
 
 from owlbank.policy import Policy
 from owlbank.slots import OptionView, Pending, commands_from_catalog, make_context, normalize, resolve
-from owlbank.slots.validators import (
-    CARRIERS,
-    NO_WORDS,
-    ORDINAL_WORDS,
-    YES_WORDS,
-    early_choice,
-    ordinal_where,
-)
+from owlbank.slots.normalize import CARRIERS, NO_WORDS, ORDINAL_WORDS, YES_WORDS
+from owlbank.slots.types.choice import ordinal_where
+from owlbank.slots.validators import early_choice
 
 DATA = Path(__file__).resolve().parents[2] / "data"
 CATALOG = json.loads((DATA / "prompt_catalog.json").read_text())

@@ -1,6 +1,5 @@
 """``_race_deadlines`` races an agent stream with named deadlines in one ``asyncio.wait``;
-the stream is never cancelled or delayed, and closing the race (barge-in) settles cleanly.
-``_race_timer`` is a thin wrapper and keeps its behaviour."""
+the stream is never cancelled or delayed, and closing the race (barge-in) settles cleanly."""
 
 from __future__ import annotations
 
@@ -11,7 +10,7 @@ from contextlib import aclosing
 from typing import Any
 
 from tac_bridge.agent_client import TextDelta, TurnEnd
-from tac_bridge.bridge import _TIMER, _Deadlines, _Fired, _race_deadlines, _race_timer
+from tac_bridge.bridge import _Deadlines, _Fired, _race_deadlines
 
 
 class Stream:
@@ -93,19 +92,6 @@ def test_no_deadline_passes_events_straight_through() -> None:
             return [ev async for ev in race]
 
     assert run(go()) == [TextDelta("x"), TurnEnd("end_turn")]
-
-
-def test_race_timer_alias_fires_once_and_is_disarmed_by_text() -> None:
-    async def go(items: list[tuple[float, Any]], timeout: float | None) -> list[Any]:
-        s = Stream(items)
-        events = s.gen()
-        async with aclosing(events), aclosing(_race_timer(events, timeout)) as race:
-            return [ev async for ev in race]
-
-    assert run(go([(0.08, TextDelta("x"))], 0.02)) == [_TIMER, TextDelta("x")]
-    assert run(go([(0.0, TextDelta("x")), (0.08, TurnEnd("end_turn"))], 0.04)) == [
-        TextDelta("x"), TurnEnd("end_turn")]
-    assert run(go([(0.0, TextDelta("x"))], None)) == [TextDelta("x")]
 
 
 def run(coro: Any) -> Any:

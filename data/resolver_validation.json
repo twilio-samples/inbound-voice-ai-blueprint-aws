@@ -1,0 +1,69 @@
+{
+  "_notes": [
+    "Written by scripts/resolver_suite.py after a passing full run (no filters, the default cases file and model, at least 3 repeats); never by hand. parts are the hashes the run was made on; validated is null until such a run confirms them, then holds one entry per mode a run sent.",
+    "tests/unit/test_resolver_validation.py fails when a part no longer matches the code or the seed data, and scripts/seed.py refuses stale language notes, examples and hints, and a record no passing run has confirmed (except --allow-unvalidated-prompt at stage dev)."
+  ],
+  "cases_sha256": "8c24dcbcea56417bb01e8397647d7f6b23038ee5f4ee6fa6d3a1ffb5f5cb6e4b",
+  "contract_sha256": "f0e5205acdd766fe3367c046f11824fa1a98620880c939b06bc522881c2a7826",
+  "parts": {
+    "default_model_id": "us.anthropic.claude-haiku-5-5",
+    "language_notes": {
+      "en-US": "486e12225ed6d2e3e88195f197efa4d0bdfdf39a03a8a182f6f03fede5863d76",
+      "es-US": "bd8e67ced3ed5fd503647526dae3443ea65305efa113fb0ce2666c2d42bee9df"
+    },
+    "slots": {},
+    "system_text": {
+      "assisted": "ed899b7d58ebdc8341bca9fbe816be80435bf4e196c3dab03cd31732a6a93890",
+      "generative": "6ed9f6360624413490061d08e26b4f4216cfcf65dee76b684fdb137dfcfb0414"
+    },
+    "tool_spec": {
+      "assisted": "a7e0cedcac25256e9590b41251e423bab0e0c9181d9fc1fe7c1eeed7a94e7a7c",
+      "generative": "fc0cb0afe460d08300ce4c232bd2cfe9d6efac2160e960f1d63cdd1f121f19fa"
+    },
+    "type_examples": {
+      "choice": {
+        "en-US": "ae923a52d4933cf16a8b620d3dfb8e356e26272d18e8dbb27b4499a7b66b19b9",
+        "es-US": "9d27e4f3d7ce0bd15f4e5f978a08deccc666f27394084f654bcddce93bfe96d7"
+      },
+      "currency": {
+        "en-US": "f1b4b9c8f2664445e0dca8c17d63746cae44fa571482ac9e9ea8dd5a670ea855",
+        "es-US": "f791a996efd2a4619ad6abb2635874172ce7878c38e99d247b0ba8d73e4cec37"
+      },
+      "date": {
+        "en-US": "4345b9aa503b7ecd52df1e120d4fedfcf2f5a1f8d06265f3ba3f0332072f4b15",
+        "es-US": "81bfbdb623211fbf954da0bd17703d1933db8d5265108bc8b44902be6ee64df1"
+      },
+      "digits": {
+        "en-US": "765469ce36dbda6521ae7f052f9ce47275ad3ae82f4a58a7456b65c1a4228e08",
+        "es-US": "2021a01dc6e4347116226f5f032357d4dd01940aebe1135ae0bc6f92799c0103"
+      },
+      "number": {
+        "en-US": "e3d1f52e2439858f34ef49d1feb95dd5dcf4c72abfe1adefc659175eca3759d1",
+        "es-US": "f08137012a511a3c9260f23349a530edbf71b29e857217ac579f433291467fd5"
+      },
+      "phone": {
+        "en-US": "6269544a31f679f3cfb4f7c9008f9b8504bbb8d6511bb8c55c27823b91f5cd2a",
+        "es-US": "b496d37c8f01fa5e6475c20d8e14ea252369940f846289dcc0876103fc37c6d6"
+      },
+      "yes_no": {
+        "en-US": "d7ba5746f6404a3cf13166c4453564d705849bb54ff54ff739c2735cadcc721b",
+        "es-US": "25a417369ca42c3272c0891bc098b135d42465ea8e850cfb95c3eb8c44b9befa"
+      }
+    }
+  },
+  "validated": {
+    "assisted": {
+      "at": "2026-12-10T04:37:09+00:00",
+      "cases": 212,
+      "contract_sha256": "c730d8b944d677c12833a892e900b44803da43e2391e8445986b02065d3e79ac",
+      "correct_rate": 0.976,
+      "label": "t19-dob",
+      "mode": "assisted",
+      "model_id": "us.anthropic.claude-haiku-5-5",
+      "region": "us-east-1",
+      "repeats": 3,
+      "result_file": "t19-dob-20261210T043709Z.json"
+    }
+  },
+  "version": 1
+}

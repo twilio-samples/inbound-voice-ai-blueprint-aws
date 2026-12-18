@@ -20,6 +20,12 @@ Before a deploy::
   EventBridge gets ``PutModelInvocationLoggingConfiguration`` and the alarm can fire. Otherwise
   WARN in dev and test, FAIL at ``--stage prod``. Both checks run again under ``--post-deploy``.
 
+* The slot resolver's model (``--resolver-model-id``, the ``resolverModelId`` you deploy with;
+  without it, the infra default): WARN when it isn't the default model that
+  ``data/resolver_validation.json`` was written for, so the resolver's prompt runs on a model no
+  passing ``scripts/resolver_suite.py`` run covers. The line names the model it checked and where
+  that came from, so a ``-c resolverModelId`` not also passed here shows as the infra default.
+
 * CloudFront mode: the managed prefix list ``com.amazonaws.global.cloudfront.origin-facing``
   has the ID that ``cloudFrontOriginPrefixListId`` carries (``--prefix-list-id``).
 
@@ -102,10 +108,27 @@ AgentCore hosting, before synth of ``bridgeHosting=agentcore``::
 * Reads the account's AZ name -> AZ ID map (``DescribeAvailabilityZones``) and caches it in
   ``cdk.context.json`` (``--context-file``, run from infra/) under
   ``owlbank:az-ids:<account>:<region>``; synth reads it there and never guesses. That file holds the
-  account ID, so it is git-ignored. Writing it is the only local change preflight makes.
+  account ID, so it is git-ignored. Writing it and the API Gateway logging role decision (below)
+  are the only local changes preflight makes.
 * Checks the VPC's AZ names (``--availability-zones``, default ``<region>a,<region>b``) against the
   AZ IDs AgentCore VPC mode supports: both -> PASS; one -> PASS with the single-AZ warning (stage
   prod then needs ``agentcoreSingleAzAck=true``); none -> FAIL naming the AZ names that would work.
+
+On every run, with no option, the account-wide API Gateway logging role:
+
+* Reads the account's CloudWatch role setting (``apigateway:GetAccount``) and classifies it:
+  ``none`` (no role, or one that ``iam:ListRoles`` no longer lists), ``owlbank`` (the name starts
+  with ``OwlBankApi-ApiCloudWatchRole``) or ``other`` (any other role, also when ``ListRoles`` is
+  denied). ``OwlBankApi`` manages the role for ``none`` and ``owlbank`` only. The decision is cached
+  in ``cdk.context.json`` (``--context-file``) under ``owlbank:apigw-account-role:<account>:<region>``
+  and rewritten on every run, ``--post-deploy`` included; synth reads it there, so ``--region`` must
+  match ``region`` in ``cdk.json``. ``GetAccount`` failing WARNs and removes any decision an earlier run
+  cached, since the account may have changed (synth then fails closed until preflight succeeds or
+  ``-c manageApiGatewayAccountRole=true|false`` is passed; ``false`` only for an account that already
+  has a working role); a file that can't be written or cleared FAILs.
+* For a reused (``other``) role: PASS when ``AmazonAPIGatewayPushToCloudWatchLogs`` is attached or an
+  inline policy allows ``logs:CreateLogStream`` and ``logs:PutLogEvents``, else WARN. PowerUser is
+  denied the policy reads, so there it WARNs. No line names the role or prints its ARN.
 
 Calls (all read-only, except the one-token model requests): sts:GetCallerIdentity, ec2:DescribeAvailabilityZones,
 bedrock-agentcore:ListAgentRuntimes, servicequotas:ListServiceQuotas,
@@ -119,7 +142,8 @@ bedrock:GetModelInvocationLoggingConfiguration, cloudtrail:DescribeTrails, cloud
 cloudtrail:GetEventSelectors,
 access-analyzer:ListAnalyzers, access-analyzer:ListFindings,
 ec2:DescribeManagedPrefixLists, secretsmanager:DescribeSecret,
-xray:GetTraceSegmentDestination, logs:DescribeResourcePolicies.
+xray:GetTraceSegmentDestination, logs:DescribeResourcePolicies, apigateway:GetAccount, iam:ListRoles,
+iam:ListAttachedRolePolicies, iam:ListRolePolicies, iam:GetRolePolicy.
 Clients are injected (``run``), so the tests use botocore's Stubber and no AWS account.
 """
 
@@ -137,6 +161,7 @@ from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 DEFAULT_MODEL = "us.anthropic.claude-haiku-5-5"
 BPA_KEYS = ("BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy", "RestrictPublicBuckets")
@@ -163,6 +188,17 @@ BOOTSTRAP_STACK = "CDKToolkit"
 #: standalone, without importing the CDK package.
 AGENTCORE_SUPPORTED_AZ_IDS = {"us-east-1": ("use1-az1", "use1-az2", "use1-az4")}
 AZ_IDS_CONTEXT_PREFIX = "owlbank:az-ids"
+#: Kept equal to ``owlbank_infra.apigw_account.APIGW_ROLE_CONTEXT_PREFIX`` and
+#: ``OWLBANK_ROLE_PREFIX``, as :func:`classify_apigw_role` and :func:`decide_apigw_role` are kept
+#: equal to its ``classify`` and ``decide``: synth reads what this script caches, and the script
+#: stays standalone.
+APIGW_ROLE_CONTEXT_PREFIX = "owlbank:apigw-account-role"
+OWLBANK_ROLE_PREFIX = "OwlBankApi-ApiCloudWatchRole"
+#: What a reused logging role needs: the AWS managed policy, or inline statements allowing both actions.
+APIGW_LOGS_POLICY = "AmazonAPIGatewayPushToCloudWatchLogs"
+APIGW_LOGS_POLICY_RE = re.compile(rf"arn:[a-z-]+:iam::aws:policy/service-role/{APIGW_LOGS_POLICY}")
+APIGW_LOGS_ACTIONS = ("logs:CreateLogStream", "logs:PutLogEvents")
+APIGW_ROLE_FLAG = "manageApiGatewayAccountRole"
 #: Regions with "AgentCore Runtime microVMs" in the AgentCore developer guide's *Supported AWS
 #: Regions* table. Preflight also probes the Region, so a stale list fails safe.
 AGENTCORE_RUNTIME_REGIONS = frozenset({
@@ -602,6 +638,38 @@ def parse_prompt_records(catalog_doc: Any, records_doc: Any, suite_doc: Any | No
             by_lang.setdefault(str(c["lang"]), []).append(str(c["id"]))
         out.suite_cases = {lang: tuple(ids) for lang, ids in by_lang.items()}
     return out
+
+
+RESOLVER_VALIDATION_FILE = "resolver_validation.json"
+#: Kept equal to ``owlbank_infra.config.InfraConfig.resolver_model_id`` (asserted by the tests):
+#: the model a deploy without ``-c resolverModelId`` uses.
+DEFAULT_RESOLVER_MODEL_ID = "us.anthropic.claude-haiku-5-5"
+
+
+def check_resolver_model(resolver_model_id: str | None, data_dir: Path) -> Result:
+    """WARN when the model in use (``resolver_model_id``, the ``-c resolverModelId`` you deploy
+    with; ``None``: :data:`DEFAULT_RESOLVER_MODEL_ID`, the infra default) differs from the default
+    model the resolver validation record covers, or the record can't be read. Never a FAIL: another
+    model is allowed, it just hasn't been measured. The detail names the model checked and its
+    source, never only the record's default."""
+    name = "Resolver model"
+    in_use = resolver_model_id or DEFAULT_RESOLVER_MODEL_ID
+    source = ("--resolver-model-id" if resolver_model_id else
+              "the infra default; pass --resolver-model-id if you deploy with -c resolverModelId")
+    fix = ("run scripts/resolver_suite.py --model-id <id> and compare it with "
+           "data/resolver_baseline.json before deploying, or deploy without -c resolverModelId")
+    try:
+        doc = json.loads((data_dir / RESOLVER_VALIDATION_FILE).read_text(encoding="utf-8"))
+        default = doc["parts"]["default_model_id"]
+        if not isinstance(default, str):
+            raise TypeError("default_model_id")
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        return Result(name, True, f"can't read {RESOLVER_VALIDATION_FILE} ({type(exc).__name__})",
+                      "restore data/resolver_validation.json from the repository", warn=True)
+    if in_use == default:
+        return Result(name, True, f"{in_use} ({source}), which {RESOLVER_VALIDATION_FILE} covers")
+    return Result(name, True, f"{in_use} ({source}) isn't the default {default}; "
+                  f"{RESOLVER_VALIDATION_FILE} covers only the default", fix, warn=True)
 
 
 def load_prompt_records(data_dir: Path) -> PromptRecords:
@@ -1088,17 +1156,40 @@ def fetch_az_map(ec2: Any) -> dict[str, str]:
     return {z["ZoneName"]: z["ZoneId"] for z in zones}
 
 
-def cache_az_map(path: Path, account: str, region: str, az_map: dict[str, str]) -> str:
-    """Write ``az_map`` into the CDK context file at ``owlbank:az-ids:<account>:<region>``, keeping
-    every other key; atomic (temp file + rename). Returns the key. A file that isn't a JSON object
-    is left alone (``ValueError``)."""
-    key = f"{AZ_IDS_CONTEXT_PREFIX}:{account}:{region}"
-    doc: dict[str, Any] = {}
-    if path.exists():
-        doc = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(doc, dict):
-            raise ValueError(f"{path} is not a JSON object")
-    doc[key] = dict(sorted(az_map.items()))
+def cache_context_entry(path: Path, key: str, value: Any) -> str:
+    """Set ``key`` to ``value`` in the CDK context file, keeping every other key; atomic (temp file
+    + rename), so an interrupted write never leaves a half-written file for synth. Returns the key.
+    A file that isn't a JSON object is left alone (``ValueError``)."""
+    doc = _read_context_doc(path)
+    doc[key] = value
+    _write_context_doc(path, doc)
+    return key
+
+
+def remove_context_entry(path: Path, key: str) -> bool:
+    """Delete ``key`` from the CDK context file, keeping every other key (same atomic write and
+    ``ValueError`` as :func:`cache_context_entry`). Returns whether an entry was removed; a missing
+    file or key changes nothing."""
+    if not path.exists():
+        return False
+    doc = _read_context_doc(path)
+    if key not in doc:
+        return False
+    del doc[key]
+    _write_context_doc(path, doc)
+    return True
+
+
+def _read_context_doc(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {}
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(doc, dict):
+        raise ValueError(f"{path} is not a JSON object")
+    return doc
+
+
+def _write_context_doc(path: Path, doc: dict[str, Any]) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -1108,7 +1199,153 @@ def cache_az_map(path: Path, account: str, region: str, az_map: dict[str, str]) 
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
-    return key
+
+
+def cache_az_map(path: Path, account: str, region: str, az_map: dict[str, str]) -> str:
+    """Write ``az_map`` into the CDK context file at ``owlbank:az-ids:<account>:<region>``
+    (:func:`cache_context_entry`). Returns the key."""
+    return cache_context_entry(path, f"{AZ_IDS_CONTEXT_PREFIX}:{account}:{region}",
+                               dict(sorted(az_map.items())))
+
+
+def apigw_role_context_key(account: str, region: str) -> str:
+    """``owlbank:apigw-account-role:<account>:<region>``, the key synth reads the decision from."""
+    return f"{APIGW_ROLE_CONTEXT_PREFIX}:{account}:{region}"
+
+
+def _role_name(role_arn: str) -> str:
+    """The role name: what follows the last ``/``, so a role path doesn't matter."""
+    return role_arn.rsplit("/", 1)[-1]
+
+
+def classify_apigw_role(role_arn: str | None, role_exists: bool | None) -> str:
+    """``none`` (no ARN, or its role no longer exists), ``owlbank`` (the name starts with
+    :data:`OWLBANK_ROLE_PREFIX`) or ``other``, also when existence is unknown (``None``), so a
+    role that may be someone else's is never taken over."""
+    if not role_arn or role_exists is False:
+        return "none"
+    return "owlbank" if _role_name(role_arn).startswith(OWLBANK_ROLE_PREFIX) else "other"
+
+
+def decide_apigw_role(existing: str) -> bool:
+    """Manage the role when there is none or when it is OwlBank's own."""
+    return existing in ("none", "owlbank")
+
+
+def _role_exists(iam: Any | None, name: str) -> tuple[bool | None, str]:
+    """Whether ``ListRoles`` lists ``name``, and why it's unknown (``None``) when it is. ``ListRoles``
+    rather than ``GetRole``, because PowerUser is allowed the one and denied the other."""
+    if iam is None:
+        return None, "no IAM client"
+    try:
+        for page in iam.get_paginator("list_roles").paginate():
+            if any(r.get("RoleName") == name for r in page.get("Roles", [])):
+                return True, ""
+    except Exception as exc:
+        return None, f"ListRoles failed ({_error_code(exc)})"
+    return False, ""
+
+
+def _policy_doc(document: Any) -> dict[str, Any]:
+    """An inline policy document as a dict: boto3 decodes it, a raw response is URL-encoded JSON."""
+    if isinstance(document, str):
+        document = json.loads(unquote(document))
+    return document if isinstance(document, dict) else {}
+
+
+def _allowed_actions(document: Any) -> set[str]:
+    """Which of :data:`APIGW_LOGS_ACTIONS` the document's Allow statements grant (wildcards honoured,
+    case-insensitive like IAM). Resources and conditions are not judged: this backs a WARN, not a
+    guarantee."""
+    found: set[str] = set()
+    for st in _as_list(_policy_doc(document).get("Statement", [])):
+        if not isinstance(st, dict) or st.get("Effect") != "Allow":
+            continue
+        patterns = [a.lower() for a in _as_list(st.get("Action", [])) if isinstance(a, str)]
+        found |= {act for act in APIGW_LOGS_ACTIONS if any(fnmatchcase(act.lower(), p) for p in patterns)}
+    return found
+
+
+def check_reused_role_permissions(iam: Any | None, role_name: str) -> Result:
+    """PASS when the reused role has :data:`APIGW_LOGS_POLICY` attached or inline policies allowing
+    both :data:`APIGW_LOGS_ACTIONS`; WARN when neither is found or the reads are denied (PowerUser
+    is expected to be denied them). The role is named by its classification only."""
+    name = "Reused logging role permissions"
+    fix = (f"attach the AWS managed policy {APIGW_LOGS_POLICY} to the role in the account's API Gateway "
+           "settings (aws apigateway get-account shows it), or check with a role allowed "
+           "iam:ListAttachedRolePolicies, iam:ListRolePolicies and iam:GetRolePolicy")
+    if iam is None:
+        return Result(name, True, "not checked: no IAM client", fix, warn=True)
+    try:
+        for page in iam.get_paginator("list_attached_role_policies").paginate(RoleName=role_name):
+            if any(APIGW_LOGS_POLICY_RE.fullmatch(p.get("PolicyArn", ""))
+                   for p in page.get("AttachedPolicies", [])):
+                return Result(name, True, f"the role that isn't OwlBank's has {APIGW_LOGS_POLICY} attached")
+        allowed: set[str] = set()
+        for page in iam.get_paginator("list_role_policies").paginate(RoleName=role_name):
+            for policy in page.get("PolicyNames", []):
+                doc = iam.get_role_policy(RoleName=role_name, PolicyName=policy)["PolicyDocument"]
+                allowed |= _allowed_actions(doc)
+    except Exception as exc:
+        return Result(name, True, f"can't confirm API Gateway can write logs with the role that isn't "
+                      f"OwlBank's: the policy reads failed ({_error_code(exc)})", fix, warn=True)
+    if allowed >= set(APIGW_LOGS_ACTIONS):
+        return Result(name, True, "an inline policy of the role that isn't OwlBank's allows "
+                      + " and ".join(APIGW_LOGS_ACTIONS))
+    return Result(name, True, f"the role that isn't OwlBank's has neither {APIGW_LOGS_POLICY} nor an "
+                  "inline policy allowing " + " and ".join(APIGW_LOGS_ACTIONS)
+                  + ": API Gateway may fail to write execution and access logs", fix, warn=True)
+
+
+_APIGW_REASONS = {
+    "none": "the account has no API Gateway logging role, or it names one that no longer exists",
+    "owlbank": "the account's API Gateway logging role is OwlBank's own",
+    "other": "the account's API Gateway logging role is not OwlBank's",
+}
+
+
+def check_apigw_logging_role(apigw: Any, iam: Any | None, account: str, region: str,
+                             context_file: Path) -> list[Result]:
+    """Classify the account's API Gateway CloudWatch role (``GetAccount``'s ``cloudwatchRoleArn``)
+    and cache ``{"existing", "manage"}`` for synth under ``owlbank:apigw-account-role:<account>:<region>``,
+    rewritten on every run. ``GetAccount`` failing is a WARN that also removes an entry an earlier
+    run cached, since the account may have changed since: synth then fails closed and asks for the
+    flag. A cache that can't be written or cleared is a FAIL. A reused role (``other``) gets the permission
+    check. No line names the role or its ARN, which carries the account ID."""
+    name = f"API Gateway logging role ({region})"
+    try:
+        role_arn = apigw.get_account().get("cloudwatchRoleArn") or None
+    except Exception as exc:
+        out_err = [Result(name, True, f"GetAccount failed ({_error_code(exc)}): no decision is cached, "
+                          f"any earlier one is dropped, and synth fails until the flag is passed",
+                          f"use a role allowed apigateway:GetAccount and rerun preflight, or pass "
+                          f"-c {APIGW_ROLE_FLAG}=true|false on every deploy of OwlBankApi (false only "
+                          f"when the account already has a working logging role)", warn=True)]
+        try:
+            if remove_context_entry(context_file, apigw_role_context_key(account, region)):
+                out_err.append(Result(f"API Gateway logging role decision removed from {context_file}",
+                                      True, "an earlier run's decision may be stale"))
+        except (OSError, ValueError) as rm_exc:
+            out_err.append(Result(f"API Gateway logging role decision in {context_file}", False,
+                                  str(rm_exc), "fix or remove the file, then rerun preflight"))
+        return out_err
+    exists, unknown = (None, "") if role_arn is None else _role_exists(iam, _role_name(role_arn))
+    existing = classify_apigw_role(role_arn, exists)
+    manage = decide_apigw_role(existing)
+    note = f"; {unknown}, so existence is unknown and the role is judged by name" if unknown else ""
+    action = "OwlBankApi manages it" if manage else "OwlBankApi leaves it alone"
+    out = [Result(name, True, f"{_APIGW_REASONS[existing]} ({existing}){note}: {action} "
+                  f"({APIGW_ROLE_FLAG}={'true' if manage else 'false'})")]
+    cached = f"API Gateway logging role decision cached in {context_file}"
+    try:
+        key = cache_context_entry(context_file, apigw_role_context_key(account, region),
+                                  {"existing": existing, "manage": manage})
+        out.append(Result(cached, True, f"existing={existing}, manage={str(manage).lower()} under {key}"))
+    except (OSError, ValueError) as exc:
+        out.append(Result(cached, False, str(exc), "fix or remove the file, then rerun preflight"))
+    if existing == "other" and role_arn is not None:
+        out.append(check_reused_role_permissions(iam, _role_name(role_arn)))
+    return out
 
 
 def check_agentcore_azs(ec2: Any, account: str, region: str, vpc_azs: tuple[str, ...],
@@ -1330,7 +1567,9 @@ def run(*, sts: Any, s3control: Any, bedrock: Any, analyzer: Any | None, stage: 
         call_observability: bool = False, bedrock_runtime: Any | None = None,
         model_ids: list[str] | None = None,
         model_params: dict[str, dict[str, Any]] | None = None,
-        prompts: PromptRecords | None = None, strict_account: bool = False) -> list[Result]:
+        prompts: PromptRecords | None = None, strict_account: bool = False,
+        apigw: Any | None = None, iam: Any | None = None,
+        resolver_model_id: str | None = None, data_dir: Path | None = None) -> list[Result]:
     """``bedrock_runtime`` adds the model list check (:func:`check_models`: resolve and live-test
     ``model_ids``, default the resolved Haiku, Haiku, Sonnet list, with ``model_params`` overrides).
     ``prompts`` adds :func:`check_agent_texts` (the catalog's placeholder line, always) and :func:`check_prompts` on the list to deploy (the resolved list, else ``model_ids``,
@@ -1350,7 +1589,10 @@ def run(*, sts: Any, s3control: Any, bedrock: Any, analyzer: Any | None, stage: 
     ``s3`` are needed by ``post_deploy`` (the bucket check); ``call_observability`` with the
     ``xray`` and ``logs`` clients adds the Transaction Search check (``--call-observability``);
     ``strict_account`` makes the Access Analyzer check fail on any finding in the account, not only
-    those on this blueprint's resources."""
+    those on this blueprint's resources; ``apigw`` adds the API Gateway logging role check and caches
+    its decision in ``context_file`` (``iam`` reads whether the role exists and a reused role's
+    policies; without it existence is unknown); ``data_dir`` adds the resolver model check
+    (:func:`check_resolver_model` on ``resolver_model_id``)."""
     if accept_text_logging and stage == "prod":
         raise ValueError("--accept-text-logging is refused at stage prod")
     account = sts.get_caller_identity()["Account"]
@@ -1372,6 +1614,8 @@ def run(*, sts: Any, s3control: Any, bedrock: Any, analyzer: Any | None, stage: 
             deploy_ids = default_list_ids(region)
         if deploy_ids:
             results += check_prompts(prompts, deploy_ids, model_params)
+    if data_dir is not None:
+        results.append(check_resolver_model(resolver_model_id, data_dir))
     if bedrock_for_region is None:
         def bedrock_for_region(r: str) -> Any:
             return bedrock if r == region else None
@@ -1391,6 +1635,8 @@ def run(*, sts: Any, s3control: Any, bedrock: Any, analyzer: Any | None, stage: 
     if az_ec2 is not None:
         results += check_agentcore_azs(az_ec2, account, region,
                                        vpc_azs or (f"{region}a", f"{region}b"), context_file)
+    if apigw is not None:
+        results += check_apigw_logging_role(apigw, iam, account, region, context_file)
     if secrets is not None:
         results += check_secrets_populated(secrets)
         results += check_context_api_key_written(secrets)
@@ -1439,6 +1685,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--data-dir", type=Path, default=DATA_DIR,
                     help="the repository's data/ (prompt_catalog.json, prompt_validation.json, "
                          "prompt_suite.json) for the per-model prompt check (default: this checkout's)")
+    ap.add_argument("--resolver-model-id", default=None,
+                    help="the resolverModelId you deploy with, if any: WARN when it isn't the default the "
+                         "resolver validation record covers")
     ap.add_argument("--post-deploy", action="store_true", help="also check the S3 buckets of our stacks and CDKToolkit, and Access Analyzer findings")
     ap.add_argument("--prefix-list-id", default=DEFAULT_PREFIX_LIST_ID,
                     help="cloudFrontOriginPrefixListId to verify (CloudFront mode)")
@@ -1470,7 +1719,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="callObservability=on: check X-Ray Transaction Search (destination "
                          "CloudWatchLogs ACTIVE, X-Ray's resource policy on aws/spans)")
     ap.add_argument("--context-file", type=Path, default=Path("cdk.context.json"),
-                    help="CDK context file the AZ map is cached in (default: cdk.context.json, run from infra/)")
+                    help="CDK context file the AZ map and the API Gateway logging role decision are "
+                         "cached in (default: cdk.context.json, run from infra/)")
     args = ap.parse_args(argv)
     if args.accept_text_logging and args.stage == "prod":
         ap.error("--accept-text-logging is refused with --stage prod")
@@ -1509,7 +1759,9 @@ def main(argv: list[str] | None = None) -> int:
                   model_ids=args.model_list, model_params=json.loads(args.model_params),
                   prompts=load_prompt_records(args.data_dir), strict_account=args.strict_account,
                   xray=session.client("xray") if args.call_observability else None,
-                  logs=session.client("logs") if args.call_observability else None)
+                  logs=session.client("logs") if args.call_observability else None,
+                  apigw=session.client("apigateway"), iam=session.client("iam"),
+                  resolver_model_id=args.resolver_model_id, data_dir=args.data_dir)
     return report(results)
 
 

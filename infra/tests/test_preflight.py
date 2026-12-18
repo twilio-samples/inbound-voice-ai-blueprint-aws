@@ -31,7 +31,8 @@ READ_ONLY_OPS = {"GetCallerIdentity", "GetPublicAccessBlock", "GetInferenceProfi
                  "DescribeAvailabilityZones", "ListAgentRuntimes", "ListServiceQuotas",
                  "ListAwsDefaultServiceQuotas", "GetModelInvocationLoggingConfiguration",
                  "DescribeTrails", "GetTrailStatus", "GetEventSelectors",
-                 "GetTraceSegmentDestination", "DescribeResourcePolicies"}
+                 "GetTraceSegmentDestination", "DescribeResourcePolicies", "GetAccount", "ListRoles",
+                 "ListAttachedRolePolicies", "ListRolePolicies", "GetRolePolicy"}
 #: The Regions the invocation-logging check reads by default: the deployment Region only (the
 #: source Region's configuration applies). ``ROUTED``: every Region ``us.`` routes to, for tests that
 #: pass several Regions explicitly.

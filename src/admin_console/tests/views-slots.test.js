@@ -14,6 +14,7 @@
 // shows the compare cards; an alias conflict's 400 is shown on its field.
 // Property test (view half): the badges equal the payload's effective-mode table (never recomputed).
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { Event } from "./fakedom.js";
@@ -22,7 +23,8 @@ import { assertClassesStyled, assertNoInlineStyle, assertViewStructure, renderUn
 import { SECTIONS } from "../app.js";
 import { ApiError, mapError } from "../lib/api.js";
 import {
-  CHOICE_NEVER_HINT, EFFECTIVE_KEYPAD_ONLY, GENERATIVE_NO_EFFECT, GENERATIVE_WARNING, slotsView,
+  CHOICE_NEVER_HINT, EFFECTIVE_KEYPAD_ONLY, GENERATIVE_NO_EFFECT, GENERATIVE_WARNING, constraintHint, slotsView,
+  typeIndex,
 } from "../views/slots.js";
 
 // ---------------------------------------------------------------- helpers
@@ -62,7 +64,18 @@ const SSN4 = slot({ name: "ssn4", is_factor: true, sensitive: true, keypad_only:
 const OTP = slot({ name: "otp", is_factor: true, sensitive: true, rev: 0 });
 const YES_NO = slot({ name: "yes_no", type: "yes_no", maxRetries: 1, flow: "confirm", rev: 2 });
 
-const PAYLOAD = { acceptSpokenFactors: true, takes_effect_s: 60, slots: [ZIP, SSN4, OTP, YES_NO] };
+/** GET /slots' type list as the API sends it for the shipped registry. */
+const TYPES = [
+  { name: "digits", options: false, constraints: ["length", "minLength", "maxLength"] },
+  { name: "phone", options: false, constraints: ["length"] },
+  { name: "yes_no", options: false, constraints: [] },
+  { name: "choice", options: true, constraints: ["options"] },
+  { name: "currency", options: false, constraints: ["min", "max", "currency"] },
+  { name: "number", options: false, constraints: ["min", "max"] },
+  { name: "date", options: false, constraints: ["min", "max"] },
+];
+
+const PAYLOAD = { acceptSpokenFactors: true, takes_effect_s: 60, types: TYPES, slots: [ZIP, SSN4, OTP, YES_NO] };
 
 /** GET /slots answers `payload`; PUT merges the body into the slot and bumps its rev. */
 function slotRoutes(payload = PAYLOAD, { putWarnings = () => [] } = {}) {
@@ -429,6 +442,7 @@ const payloadGen = gen((rng) => {
   return {
     acceptSpokenFactors: oneOf(true, false)(rng),
     takes_effect_s: oneOf(60, 30)(rng),
+    types: TYPES,
     slots: names.map((n) => slotGen(n)(rng)),
   };
 });
@@ -535,7 +549,7 @@ const P2_CARD = slot({ name: "card", type: "choice", maxRetries: 2, flow: "confi
 const RESOLUTION = { rev: 2, default_mode: "assisted", flows: { login: "deterministic" }, generative_enabled: false,
   resolver_budget_ms: 1500, problems: [], generative_enabled_set: null, warnings: [] };
 
-const P2 = { acceptSpokenFactors: true, takes_effect_s: 60, ceiling: "assisted", languages: LANGS,
+const P2 = { acceptSpokenFactors: true, takes_effect_s: 60, ceiling: "assisted", languages: LANGS, types: TYPES,
   slot_resolution: RESOLUTION, slots: [P2_ZIP, P2_SSN4, P2_YES_NO, P2_CARD] };
 
 const PROMPT_REVS = { "option.card.red": 3, "option.card.purple": 1 };
@@ -823,6 +837,60 @@ test("a choice slot's confirm select has the \"Never\" hint next to it; digit an
     assert.equal(select.value, "when_inferred");
     assertViewStructure(main);
   });
+});
+
+test("the slot types card lists every type GET /slots sends, with its constraint hint", async () => {
+  const api = fakeApi(p2Routes());
+  await renderUnder(async ({ main }) => {
+    await run(api)(main);
+    const box = main.querySelector("[data-types]");
+    assert.ok(box, "a slot types card");
+    assert.deepEqual(box.querySelectorAll("[data-type]").map((li) => li.getAttribute("data-type")),
+      TYPES.map((t) => t.name));
+    for (const t of TYPES) {
+      const li = box.querySelector(`[data-type="${t.name}"]`);
+      assert.match(norm(li.textContent), new RegExp(`^${t.name}: ${constraintHint(typeIndex([t]).get(t.name))}`));
+    }
+    assert.match(norm(box.querySelector('[data-type="phone"]').textContent), /^phone: Constraints: length$/);
+    assert.match(norm(box.querySelector('[data-type="yes_no"]').textContent), /^yes_no: No constraints$/);
+    assert.match(norm(box.querySelector('[data-type="choice"]').textContent), /lists its own options/);
+    assertViewStructure(main);
+  });
+});
+
+test("which slots get option cards and the confirm hint comes from the type list, not the type name", async () => {
+  // A type the console has never heard of that declares options, and "choice" listed as not declaring them.
+  const types = [
+    ...TYPES.filter((t) => t.name !== "choice"),
+    { name: "choice", options: false, constraints: [] },
+    { name: "menu", options: true, constraints: ["options"] },
+  ];
+  const menu = { ...P2_CARD, name: "menu", type: "menu" };
+  const payload = { ...P2, types, slots: [P2_ZIP, P2_CARD, menu] };
+  const api = fakeApi(p2Routes(payload));
+  await renderUnder(async ({ main }) => {
+    await run(api)(main);
+    assert.ok(main.querySelector('[data-confirm-hint="menu"]'));
+    assert.equal(main.querySelector('[data-confirm-hint="card"]'), null);
+    assert.ok(main.querySelector('[data-options-for="menu"]'));
+    assert.equal(main.querySelector('[data-options-for="card"]'), null);
+  });
+});
+
+test("the view compares no slot type against a type name", () => {
+  const src = readFileSync(new URL("../views/slots.js", import.meta.url), "utf8");
+  for (const { name } of TYPES) {
+    const literal = `["']${name}["']`;
+    assert.doesNotMatch(src, new RegExp(`[!=]==?\\s*${literal}|${literal}\\s*[!=]==?`), name);
+  }
+});
+
+test("typeIndex keeps well-formed entries only", () => {
+  const idx = typeIndex([null, { name: "" }, { name: "a", options: "yes", constraints: ["x", 3, ""] },
+    { name: "b", options: true }, "c"]);
+  assert.deepEqual([...idx], [["a", { options: false, constraints: ["x"] }], ["b", { options: true, constraints: [] }]]);
+  assert.equal(typeIndex(undefined).size, 0);
+  assert.equal(constraintHint(undefined), "No constraints");
 });
 
 test("the confirm select saves at once with {rev, confirm}", async (t) => {
@@ -1146,6 +1214,7 @@ const p2PayloadGen = gen((rng) => {
     takes_effect_s: 60,
     ceiling: oneOf(...MODE_VALUES)(rng),
     languages: oneOf(LANGS, ["en-US"], [])(rng),
+    types: TYPES,
     slot_resolution: resolutionGen(rng),
     slots: names.map((n) => p2SlotGen(n)(rng)),
   };

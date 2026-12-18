@@ -21,7 +21,7 @@ from lambdas.frontdoor import gathers
 from lambdas.frontdoor.app import FrontDoorConfig
 from lambdas.frontdoor.calls import FakeCallUpdater
 from owlbank.segments import clear_sensitive
-from owlbank.slots import SlotDecl, early_digits
+from owlbank.slots import Decl, early_digits
 from tests.component.test_frontdoor_support import (
     BASIC, CLOCK, HOST, NO_AUTH, STAGE, TEST_FACTORS, THOMAS, Harness, all_fixture_factor_values,
     assert_no_leak, build, make_event, relay, sid,
@@ -361,7 +361,7 @@ def test_one_verification_in_any_order(actions, fail):
 
 # --------------------------------------------------------------------------- (PBT, pure)
 
-ZIP_SLOT = SlotDecl.from_json({"slotType": "digits", "constraints": {"length": 5}, "sensitive": True})
+ZIP_SLOT = Decl.from_json({"slotType": "digits", "constraints": {"length": 5}, "sensitive": True})
 _WORDS = EN + ["twenty", "ninety", "double", "is", "my", "zip", "um", "the", "and", "hundred"]
 
 
@@ -369,12 +369,12 @@ _WORDS = EN + ["twenty", "ninety", "double", "is", "my", "zip", "um", "the", "an
 @given(toks=st.lists(st.sampled_from(_WORDS), min_size=0, max_size=12))
 def test_complete_only_on_a_unique_full_length_parse(toks):
     from owlbank.slots import normalize
-    from owlbank.slots.validators import _run_candidates
+    from owlbank.slots.normalize import run_candidates
 
     text = " ".join(toks)
     outcome, value = early_digits(ZIP_SLOT, text, "en-US")
     norm = normalize(text, "en-US").split()  # fillers ("um") are dropped first, as for finals
-    sized = {c for c, _ in _run_candidates(norm, "en-US") if len(c) == 5}
+    sized = {c[0] for c in run_candidates(norm, "en-US") if len(c[0]) == 5}
     if outcome == "complete":
         assert value is not None and len(value) == 5 and value.isdigit()
         assert sized == {value}  # exactly one candidate of the expected length
@@ -400,8 +400,8 @@ def test_early_digits_examples(text, want):
 
 
 def test_early_digits_non_fixed_slots():
-    assert early_digits(SlotDecl("yes_no"), "yes", "en-US") == ("incomplete", None)
-    ranged = SlotDecl("digits", {"minLength": 4, "maxLength": 6})
+    assert early_digits(Decl("yes_no"), "yes", "en-US") == ("incomplete", None)
+    ranged = Decl("digits", {"minLength": 4, "maxLength": 6})
     assert early_digits(ranged, "1234", "en-US") == ("incomplete", None)
 
 

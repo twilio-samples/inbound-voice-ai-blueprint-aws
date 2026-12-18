@@ -32,13 +32,13 @@ from owlbank.slots.resolver import (
 )
 from owlbank.slots.types import (
     PENDING_KINDS,
-    SLOT_TYPES,
     CollectedSlot,
     OptionView,
     Pending,
     ResolveContext,
-    SlotDecl,
+    Decl,
 )
+from owlbank.slots.types.registry import SLOT_TYPES
 from tests.logutil import text_of
 
 EN = "en-US"
@@ -111,14 +111,14 @@ def context_of(s: dict[str, Any]) -> ResolveContext:
 def test_request_fields_are_exactly_what_3_3_allows() -> None:
     assert [f.name for f in dataclasses.fields(ResolverRequest)] == [
         "language", "question", "slot", "known_options", "caller_options", "collected", "pending",
-        "utterance"]
+        "utterance", "hint", "type_payload", "language_notes", "examples"]
 
 
 @settings(max_examples=200, deadline=None)
 @given(s=sessions(), utterance=st.builds(lambda w: f"UTTERANCE {w}", words),
        generative=st.booleans())
 def test_request_holds_no_session_secret(s: dict[str, Any], utterance: str, generative: bool) -> None:
-    slot = SlotSettings(name="current", decl=SlotDecl(s["slot_type"], {"length": s["length"]}),
+    slot = SlotSettings(name="current", decl=Decl(s["slot_type"], {"length": s["length"]}),
                         is_factor=False, sensitive=True)
     req = build_request(slot, context_of(s), lang=EN, utterance=utterance)
     kwargs = BedrockResolver(lambda _b: None).request(req, generative=generative)
@@ -195,7 +195,7 @@ CACHE_POINT = {"cachePoint": {"type": "default"}}
 
 def _reference_request(generative: bool) -> dict[str, Any]:
     """A fixed, unrelated request: the cached segments of every request must equal its own."""
-    slot = SlotSettings(name="zip", decl=SlotDecl("digits", {"length": 5}), is_factor=True,
+    slot = SlotSettings(name="zip", decl=Decl("digits", {"length": 5}), is_factor=True,
                         sensitive=False)
     ctx = ResolveContext(question_text="What is your ZIP code?", labels={}, commands={},
                          known_options=(), caller_options=(), collected=(), pending=None,
@@ -214,7 +214,7 @@ def test_nothing_per_call_reaches_a_cached_segment(s: dict[str, Any], utterance:
     record field, token or request field; all of that is in ``messages``, which has no cache
     point. Bedrock reuses a cache entry only on an exact prefix match, so a hit can only ever
     reuse these fixed segments."""
-    slot = SlotSettings(name=slot_name, decl=SlotDecl(s["slot_type"], {"length": s["length"]}),
+    slot = SlotSettings(name=slot_name, decl=Decl(s["slot_type"], {"length": s["length"]}),
                         is_factor=False, sensitive=True)
     req = build_request(slot, context_of(s), lang=EN, utterance=utterance)
     kwargs = BedrockResolver(lambda _b: None).request(req, generative=generative)
@@ -386,7 +386,7 @@ def assert_schema_valid(out: ResolverOutput, generative: bool) -> None:
         assert out.say is None and out.say_lang is None
 
 
-CARD = SlotSettings(name="card", decl=SlotDecl("choice", {}), is_factor=False, sensitive=False)
+CARD = SlotSettings(name="card", decl=Decl("choice", {}), is_factor=False, sensitive=False)
 
 
 def card_request(utterance: str) -> ResolverRequest:

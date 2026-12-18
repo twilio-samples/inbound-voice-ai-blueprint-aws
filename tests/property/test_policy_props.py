@@ -1,4 +1,4 @@
-"""Policy fail-closed and missing-factor properties."""
+"""Policy fail-closed properties."""
 
 from __future__ import annotations
 
@@ -56,23 +56,6 @@ def test_unknown_tool_requires_max_level(doc: dict[str, Any], tool: str) -> None
 def test_seed_unknown_tool_requires_max_level(tool: str) -> None:
     assume(tool not in SEED["tools"])
     assert SEED_POLICY.min_level(tool) == SEED_POLICY.max_level
-
-
-@given(doc=policies(), data=st.data())
-def test_missing_factors_subset_and_order(doc: dict[str, Any], data: st.DataObject) -> None:
-    policy = Policy.from_dict(doc)
-    target = data.draw(st.integers(0, policy.max_level))
-    universe = list(doc["factors"]) + ["ani_match", "unrelated"]
-    have = set(data.draw(st.lists(st.sampled_from(universe), max_size=10)))
-    need = policy.factors(target)
-    missing = policy.missing_factors(have, target)
-    assert set(missing) <= set(need)
-    assert set(missing) == set(need) - have
-    # In policy order: missing is a subsequence of factors(target).
-    it = iter(need)
-    assert all(f in it for f in missing)
-    if have >= set(need):
-        assert missing == []
 
 
 @given(doc=policies())

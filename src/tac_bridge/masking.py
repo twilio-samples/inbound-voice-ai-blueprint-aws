@@ -123,6 +123,9 @@ class MaskPlanner:
     spoken_tool: bool = field(default=False, init=False)
     spoken_text: bool = field(default=False, init=False)
     saw_tool_call: bool = field(default=False, init=False)
+    #: The turn opened with the session's welcome still playing (a hand-back): the timed
+    #: acknowledgement stays silent, so the caller never hears two "one moment" phrases in a row.
+    welcome_playing: bool = field(default=False, init=False)
     #: When the acknowledgement spoken this turn is estimated to end (``None``: none spoken).
     ack_end: float | None = field(default=None, init=False)
     pending: ScheduledPhrase | None = field(default=None, init=False)
@@ -136,6 +139,7 @@ class MaskPlanner:
     def reset(self) -> None:
         """Start a new turn: forget what this turn said, called and scheduled."""
         self.spoken_timer = self.spoken_tool = self.spoken_text = self.saw_tool_call = False
+        self.welcome_playing = False
         self.ack_end = None
         self.pending = None
         self.last_skips = []
@@ -175,8 +179,8 @@ class MaskPlanner:
 
     def on_timer(self, spoken_anything: bool) -> str | None:
         """The acknowledgement timer fired: this turn's acknowledgement key, or ``None`` (
-        only before any tool call, any phrase or any answer text)."""
-        if (self.timer_s() is None or self.saw_tool_call or self.spoken_timer or self.spoken_tool
+        only before any tool call, any phrase or any answer text, and never over a welcome)."""
+        if (self.timer_s() is None or self.welcome_playing or self.saw_tool_call or self.spoken_timer or self.spoken_tool
                 or self.spoken_text or spoken_anything):
             return None
         self.spoken_timer = True

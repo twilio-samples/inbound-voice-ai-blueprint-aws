@@ -15,15 +15,16 @@ from owlbank.slot_policy import SlotSettings
 from owlbank.slots import (
     FakeResolver,
     ResolverOutput,
-    SlotDecl,
+    Decl,
     commands_from_catalog,
     make_context,
     normalize,
     resolve,
     spoken_digits,
-    validate,
 )
 from owlbank.slots.normalize import NUMBER_WORDS, number_runs
+from owlbank.slots.types.base import TypeCtx
+from owlbank.slots.types.registry import REGISTRY
 
 CATALOG = json.loads(
     (Path(__file__).resolve().parents[2] / "data" / "prompt_catalog.json").read_text()
@@ -50,18 +51,20 @@ def _s(name, decl, *, sensitive=False, is_factor=False):
 
 
 SLOTS = [
-    _s("zip", SlotDecl("digits", {"length": 5}, "label.zip", "factor.zip"), sensitive=True, is_factor=True),
-    _s("ssn4", SlotDecl("digits", {"length": 4}, "label.ssn4", "factor.ssn4"), sensitive=True,
+    _s("zip", Decl("digits", {"length": 5}, "label.zip"), sensitive=True, is_factor=True),
+    _s("ssn4", Decl("digits", {"length": 4}, "label.ssn4"), sensitive=True,
        is_factor=True),
-    _s("otp", SlotDecl("digits", {"minLength": 4, "maxLength": 8}, "label.otp", "factor.otp")),
-    _s("yes_no", SlotDecl("yes_no")),
-    _s("yes_no", SlotDecl("yes_no"), sensitive=True),
-    _s("account", SlotDecl("choice", {"options": OPTIONS[:2]})),
-    _s("account", SlotDecl("choice", {"options": OPTIONS}), sensitive=True),
-    _s("amount", SlotDecl("amount", {"min": "1", "max": "5000", "currency": "USD"})),
-    _s("amount", SlotDecl("amount", {"min": 0, "max": 100}), sensitive=True),
-    _s("date", SlotDecl("date", {"min": "2026-10-12", "max": "2027-01-31"})),
-    _s("date", SlotDecl("date", {"min": "1900-01-01", "max": "2026-10-12"}), sensitive=True),
+    _s("otp", Decl("digits", {"minLength": 4, "maxLength": 8}, "label.otp")),
+    _s("yes_no", Decl("yes_no")),
+    _s("yes_no", Decl("yes_no"), sensitive=True),
+    _s("account", Decl("choice", {"options": OPTIONS[:2]})),
+    _s("account", Decl("choice", {"options": OPTIONS}), sensitive=True),
+    _s("amount", Decl("currency", {"min": "1", "max": "5000", "currency": "USD"})),
+    _s("amount", Decl("currency", {"min": 0, "max": 100}), sensitive=True),
+    _s("checks", Decl("number", {"min": 1, "max": 500})),
+    _s("checks", Decl("number", {"min": 0, "max": 100}), sensitive=True),
+    _s("date", Decl("date", {"min": "2026-10-12", "max": "2027-01-31"})),
+    _s("date", Decl("date", {"min": "1900-01-01", "max": "2026-10-12"}), sensitive=True),
 ]
 
 VOCAB = {lang: sorted(NUMBER_WORDS[lang[:2]]) for lang in LANGS}
@@ -122,6 +125,11 @@ def _resolve(slot, lang, *, speech=None, digits=None, resolver=None):
 
 
 
+def _canon(decl: Decl, value: str) -> str | None:
+    """``value`` as the slot's type reads it from the caller's words."""
+    return REGISTRY[decl.slot_type].canon(value, "speech", decl, TypeCtx(lang="en-US", today=TODAY))
+
+
 PROPS = settings(max_examples=300, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 
 
@@ -133,13 +141,13 @@ def test_returned_values_pass_the_validator(data, slot, lang, out):
     digits = data.draw(st.one_of(st.none(), st.from_regex(r"[0-9*#]{0,10}", fullmatch=True)))
     r = _resolve(slot, lang, speech=speech, digits=digits, resolver=FakeResolver([out]))
     if r.match in ("exact", "inferred") and r.value is not None:
-        assert validate(slot.decl, r.value, today=TODAY) == r.value
+        assert _canon(slot.decl, r.value) == r.value
     elif r.match != "correction":
         assert r.value is None
 
 
 @st.composite
-def valid_dtmf(draw):
+def valid_dtmf(draw, lang: str = "en-US"):
     slot = draw(st.sampled_from(SLOTS))
     t = slot.decl.slot_type
     c = slot.decl.constraints
@@ -150,22 +158,25 @@ def valid_dtmf(draw):
         return slot, draw(st.sampled_from(["1", "2"]))
     if t == "choice":
         return slot, str(draw(st.integers(1, len(c["options"]))))
-    if t == "amount":
+    if t == "currency":
         whole = draw(st.integers(int(c["min"]), int(c["max"]) - 1))
         cents = draw(st.one_of(st.just(""), st.from_regex(r"\*[0-9]{2}", fullmatch=True)))
         return slot, f"{whole}{cents}"
+    if t == "number":
+        return slot, str(draw(st.integers(c["min"], c["max"])))
     lo, hi = date.fromisoformat(c["min"]), date.fromisoformat(c["max"])
     d = date.fromordinal(draw(st.integers(lo.toordinal(), hi.toordinal())))
-    return slot, d.strftime("%m%d%Y")
+    # The keypad reads a date in the call language's order: day first for Spanish.
+    return slot, d.strftime("%d%m%Y" if lang.startswith("es") else "%m%d%Y")
 
 
 @PROPS
-@given(case=valid_dtmf(), lang=st.sampled_from(LANGS), speech=st.one_of(st.none(), st.text()))
-def test_valid_dtmf_resolves_without_the_resolver(case, lang, speech):
-    slot, digits = case
+@given(data=st.data(), lang=st.sampled_from(LANGS), speech=st.one_of(st.none(), st.text()))
+def test_valid_dtmf_resolves_without_the_resolver(data, lang, speech):
+    slot, digits = data.draw(valid_dtmf(lang))
     r = _resolve(slot, lang, digits=digits, speech=speech, resolver=RaisingResolver())
     assert (r.match, r.source) == ("exact", "dtmf")
-    assert validate(slot.decl, r.value, today=TODAY) == r.value
+    assert _canon(slot.decl, r.value) == r.value
 
 
 def _assert_ai_text_clean(text, slot, value):

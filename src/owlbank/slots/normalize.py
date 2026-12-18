@@ -1,4 +1,6 @@
-"""Per-language speech normalization: text cleanup, spoken digits, amounts, dates.
+"""Per-language speech normalization: text cleanup, spoken digits, amounts, whole numbers, dates,
+and the word lists and number-run helpers every slot parse shares (carrier words, the label guard,
+yes/no phrases, ordinals). Each such table and helper is defined here only; the parses import it.
 
 Supported languages: ``en-US`` and ``es-US`` (anything starting ``es`` uses the
 Spanish tables, everything else English). All matching is case- and
@@ -10,10 +12,11 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from typing import Literal
 
 # --------------------------------------------------------------------------- text
 
@@ -144,6 +147,7 @@ _EN_UNITS = {
     "zero": 0, "oh": 0, "o": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
     "six": 6, "seven": 7, "eight": 8, "nine": 9,
 }
+_EN_OH = frozenset({"oh", "o"})
 _EN_TEENS = {
     "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
     "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
@@ -264,6 +268,260 @@ def spoken_digits(normalized: str, lang: str) -> str | None:
     return "".join(out)
 
 
+# ------------------------------------------------------- number runs in a token list
+
+
+#: Number words that are also interjections ("23456, oh, no ..."): only these fall off a run's edge.
+INTERJECTION_NUMBER_WORDS = frozenset({"oh", "o"})
+
+#: The first digit of a US area code (none starts with 0 or 1).
+NANP_FIRST = frozenset("23456789")
+
+
+def is_number_token(tok: str, lang: str) -> bool:
+    """``tok`` (a normalized token) can be part of a number read digit by digit: a numeral, a unit,
+    teen or tens word, a repeater, or the tens joiner."""
+    fam = lang_family(lang)
+    return (_is_digit_token(tok) or tok in UNITS[fam] or tok in TEENS[fam]
+            or tok in TENS[fam] or tok in REPEATERS[fam]
+            or (TENS_JOINER[fam] is not None and tok == TENS_JOINER[fam]))
+
+
+def as_phone(digits: str) -> str:
+    """A North American reading: eleven digits ``1`` + a ten-digit number whose first digit is 2-9
+    (the country code said or keyed in front) read as the ten; anything else unchanged."""
+    if len(digits) == 11 and digits[0] == "1" and digits[1] in NANP_FIRST:
+        return digits[1:]
+    return digits
+
+
+def token_number_runs(toks: Sequence[str], lang: str) -> list[tuple[int, int]]:
+    """The ``[start, end)`` token indexes of each maximal run of number tokens
+    (:func:`is_number_token`)."""
+    runs: list[tuple[int, int]] = []
+    start: int | None = None
+    for i, tok in enumerate(toks):
+        if is_number_token(tok, lang):
+            start = i if start is None else start
+        elif start is not None:
+            runs.append((start, i))
+            start = None
+    if start is not None:
+        runs.append((start, len(toks)))
+    return runs
+
+
+def leading_count(toks: Sequence[str], a: int, b: int, lang: str) -> bool:
+    """``toks[a]`` counts the digits after it in the run ``[a, b)`` ("the last *four* 1111"): a
+    single digit of 2 or more before a digit token, with exactly that many digits following. Never
+    a 1, so a leading one is never dropped here."""
+    if b - a < 2 or not _is_digit_token(toks[a + 1]):
+        return False
+    count = spoken_digits(toks[a], lang)
+    if count is None or len(count) != 1 or count in ("0", "1"):
+        return False
+    if _is_digit_token(toks[a]) and len(toks[a]) != 1:
+        return False
+    rest = spoken_digits(" ".join(toks[a + 1:b]), lang)
+    return rest is not None and len(rest) == int(count)
+
+
+def run_candidates(toks: Sequence[str], lang: str, *, phone: bool = False) -> list[tuple[str, int, int, int]]:
+    """``(digits, words after, lo, hi)`` for each maximal run of number tokens: whole; without a
+    leading count (:func:`leading_count`) or a leading interjection "oh" before a digit token
+    ("Oh, 94105"); and without a trailing "oh" after a digit token ("23456, oh, no actually it is
+    12345"). Nothing else is trimmed, since trimming more would read the caller's number with
+    digits missing. With ``phone`` each value is read as a North American number
+    (:func:`as_phone`). "Words after" counts the tokens after that part of the run."""
+    out: list[tuple[str, int, int, int]] = []
+    for a, b in token_number_runs(toks, lang):
+        spans = [(a, b)]
+        if leading_count(toks, a, b, lang) or (
+                b - a > 1 and toks[a] in INTERJECTION_NUMBER_WORDS and _is_digit_token(toks[a + 1])):
+            spans.append((a + 1, b))
+        if b - a > 1 and toks[b - 1] in INTERJECTION_NUMBER_WORDS and _is_digit_token(toks[b - 2]):
+            spans.append((a, b - 1))
+        for lo, hi in spans:
+            d = spoken_digits(" ".join(toks[lo:hi]), lang)
+            if d:
+                out.append((as_phone(d) if phone else d, len(toks) - hi, lo, hi))
+    return out
+
+
+# ------------------------------------------------------- word lists shared by the parses
+
+#: Words that may surround a value without changing it ("my savings account", "it's nine four one
+#: oh five"). Anything else sends the utterance to the resolver.
+CARRIERS: dict[str, frozenset[str]] = {
+    "en": frozenset({
+        "its", "it", "is", "my", "the", "number", "code", "that", "thats", "would", "be",
+        "please", "account", "digits", "ok", "okay",
+    }),
+    "es": frozenset({
+        "es", "mi", "el", "la", "numero", "codigo", "son", "los", "digitos", "seria",
+        "cuenta", "de", "por", "favor",
+    }),
+}
+
+
+def label_words(text: str | None, lang: str) -> set[str]:
+    """The normalized words of a label (catalog text); empty for none."""
+    return set(normalize(text, lang).split()) if text else set()
+
+
+def names_label(toks: Sequence[str], labels: Sequence[str], lang: str) -> bool:
+    """Some label of ``labels`` (catalog text) occurs in ``toks`` (normalized tokens) as a
+    contiguous run of whole tokens. The label guard: a sentence naming another collected slot may
+    be a correction of that slot."""
+    for text in labels:
+        want = normalize(text, lang).split()
+        n = len(want)
+        if n and any(list(toks[i:i + n]) == want for i in range(len(toks) - n + 1)):
+            return True
+    return False
+
+
+YesNoValue = Literal["yes", "no"]
+
+#: Affirmation and denial phrases per language family, over normalized text (lowercase, no accents
+#: or punctuation, apostrophes joined, fillers such as "um", "uh", "mm" dropped). An answer made
+#: only of phrases from one list (and :data:`YES_NO_NEUTRAL` words) resolves without the resolver:
+#: see :func:`yes_no_speech`. "uh huh", "mm hmm" and "uh uh" can't be listed: the normalizer drops
+#: "uh" and "mm", leaving "huh" (which also means "what?") or nothing; the one-word spellings
+#: ("uhhuh", "mhm", "mmhmm") are listed.
+YES_WORDS: Mapping[str, frozenset[str]] = {
+    "en": frozenset({
+        "yes", "yeah", "yep", "yup", "yea", "ya", "yes please", "correct", "right", "thats right",
+        "thats correct", "that is right", "that is correct", "sure", "ok", "okay", "yes it is",
+        "it is", "affirmative", "all right", "alright", "fine", "thats fine", "that is fine",
+        "exactly", "absolutely", "definitely", "of course", "sure thing", "you bet", "perfect",
+        "sounds good", "yes sir", "yes maam", "uhhuh", "mhm", "mhmm", "mmhm", "mmhmm",
+        "go ahead", "do it",
+    }),
+    "es": frozenset({
+        "si", "si por favor", "claro", "claro que si", "correcto", "es correcto", "esta correcto",
+        "si es correcto", "eso es correcto", "asi es", "de acuerdo", "esta bien", "ok", "okey",
+        "vale", "eso es", "exacto", "exactamente", "por supuesto", "afirmativo", "perfecto",
+        "cierto", "es cierto", "aja", "si senor", "si senora", "sale", "adelante", "hagalo",
+    }),
+}
+NO_WORDS: Mapping[str, frozenset[str]] = {
+    "en": frozenset({
+        "no", "nope", "nah", "no thanks", "no thank you", "incorrect", "thats incorrect",
+        "that is incorrect", "wrong", "thats wrong", "that is wrong", "not right", "thats not right",
+        "that is not right", "not correct", "thats not correct", "that is not correct",
+        "negative", "no it isnt", "no its not", "it isnt", "its not", "not really", "not at all",
+        "no way", "absolutely not", "definitely not", "of course not", "no sir", "no maam",
+    }),
+    "es": frozenset({
+        "no", "no gracias", "incorrecto", "es incorrecto", "negativo", "no es correcto",
+        "eso no es correcto", "no esta correcto", "no es asi", "no esta bien", "no es cierto",
+        "esta mal", "para nada", "de ninguna manera", "claro que no", "por supuesto que no",
+        "no senor", "no senora",
+    }),
+}
+#: Words and phrases that may stand next to an affirmation or denial without changing it ("oh
+#: yes", "well, no", "yes please go ahead"). Any other word sends the utterance to the resolver.
+#: Spanish "pues" is also a filler the normalizer drops; it is listed so the list states the rule.
+YES_NO_NEUTRAL: Mapping[str, frozenset[str]] = {
+    "en": frozenset({"oh", "well", "please", "i mean"}),
+    "es": frozenset({"ah", "oh", "bueno", "pues", "por favor"}),
+}
+
+#: Ordinal references to the options a question just listed, over normalized text. The value is
+#: the 0-based position; ``-1`` is the last one. The carrier words around the ordinal are trimmed
+#: as the choice parse trims them.
+ORDINAL_WORDS: Mapping[str, Mapping[str, int]] = {
+    "en": {"first": 0, "second": 1, "third": 2, "last": -1},
+    "es": {"primera": 0, "primero": 0, "segunda": 1, "segundo": 1, "tercera": 2, "tercero": 2,
+           "ultima": -1, "ultimo": -1},
+}
+
+
+def _phrase_table(fam: str) -> dict[tuple[str, ...], YesNoValue | None]:
+    table: dict[tuple[str, ...], YesNoValue | None] = {tuple(w.split()): None for w in YES_NO_NEUTRAL[fam]}
+    table.update({tuple(p.split()): "yes" for p in YES_WORDS[fam]})
+    table.update({tuple(p.split()): "no" for p in NO_WORDS[fam]})
+    return table
+
+
+_PHRASES: dict[str, dict[tuple[str, ...], YesNoValue | None]] = {f: _phrase_table(f) for f in YES_WORDS}
+_MAX_PHRASE: dict[str, int] = {f: max(len(k) for k in t) for f, t in _PHRASES.items()}
+
+
+def yes_no_speech(normalized: str, lang: str) -> YesNoValue | None:
+    """``"yes"`` / ``"no"`` when the normalized utterance splits wholly into known affirmation (or
+    denial) phrases and neutral words, else ``None`` (the resolver decides).
+
+    The split with the fewest phrases is used, so "no es correcto" is one denial, not "no" plus
+    "es correcto". A fewest-phrase split that mixes yes and no, two such splits that disagree, a
+    word no phrase covers, or neutral words alone give ``None``. A dynamic program over token
+    positions."""
+    toks = normalized.split()
+    if not toks:
+        return None
+    fam = lang_family(lang)
+    table, longest = _PHRASES[fam], _MAX_PHRASE[fam]
+    # best[i]: (fewest phrases covering toks[:i], the polarity sets of all such splits)
+    best: list[tuple[int, set[frozenset[str]]] | None] = [None] * (len(toks) + 1)
+    best[0] = (0, {frozenset()})
+    for i in range(1, len(toks) + 1):
+        for j in range(max(0, i - longest), i):
+            prev = best[j]
+            key = tuple(toks[j:i])
+            if prev is None or key not in table:
+                continue
+            pol = table[key]
+            count = prev[0] + 1
+            readings = {r | {pol} if pol else r for r in prev[1]}
+            cur = best[i]
+            if cur is None or count < cur[0]:
+                best[i] = (count, readings)
+            elif count == cur[0]:
+                cur[1].update(readings)
+    final = best[len(toks)]
+    if final is None or len(final[1]) != 1:
+        return None
+    (reading,) = final[1]
+    if len(reading) != 1:
+        return None
+    return "yes" if next(iter(reading)) == "yes" else "no"
+
+
+def yes_no_where(normalized: str, lang: str) -> tuple[YesNoValue | None, tuple[int, int] | None]:
+    """:func:`yes_no_speech` and the ``[lo, hi)`` normalized tokens of the phrase, the neutral words
+    and phrases at its edges left out. A neutral word that is part of a listed phrase at that edge
+    ("please" in "yes please", "por favor" in "si por favor") stays in: a sensitive answer's
+    placeholder covers the whole phrase the caller used."""
+    value = yes_no_speech(normalized, lang)
+    if value is None:
+        return None, None
+    fam = lang_family(lang)
+    neutral = [tuple(w.split()) for w in YES_NO_NEUTRAL[fam]]
+    polar = [k for k, v in _PHRASES[fam].items() if v is not None]
+    toks = tuple(normalized.split())
+    lo, hi = 0, len(toks)
+
+    def starts_phrase(k: int) -> bool:
+        return any(len(p) > k and toks[lo:lo + len(p)] == p for p in polar)
+
+    def ends_phrase(k: int) -> bool:
+        return any(len(p) > k and hi - len(p) >= lo and toks[hi - len(p):hi] == p for p in polar)
+
+    trimmed = True
+    while trimmed:
+        trimmed = False
+        for n in neutral:
+            k = len(n)
+            if hi - lo > k and toks[lo:lo + k] == n and not starts_phrase(k) \
+                    and yes_no_speech(" ".join(toks[lo + k:hi]), lang) == value:
+                lo, trimmed = lo + k, True
+            elif hi - lo > k and toks[hi - k:hi] == n and not ends_phrase(k) \
+                    and yes_no_speech(" ".join(toks[lo:hi - k]), lang) == value:
+                hi, trimmed = hi - k, True
+    return value, (lo, hi)
+
+
 # --------------------------------------------------------------- cardinal numbers
 
 
@@ -366,9 +624,15 @@ CURRENCY_WORDS = {
     "es": {"major": {"dolares", "dolar", "usd"}, "minor": {"centavos", "centavo"},
            "joiners": {"con", "y"}},
 }
+#: Words a spoken number may come with ("it's 250", "son doscientos"), dropped before the parse.
+_NUMBER_CARRIERS = {
+    "en": frozenset({"its", "it", "is", "about", "exactly", "just", "please"}),
+    "es": frozenset({"son", "es", "unos", "exactamente", "por", "favor"}),
+}
+#: A spoken amount also allows the payment verbs ("pay fifty dollars").
 _AMOUNT_CARRIERS = {
-    "en": {"its", "it", "is", "about", "exactly", "just", "pay", "make", "please"},
-    "es": {"son", "es", "unos", "exactamente", "por", "favor", "pagar"},
+    "en": _NUMBER_CARRIERS["en"] | {"pay", "make"},
+    "es": _NUMBER_CARRIERS["es"] | {"pagar"},
 }
 
 
@@ -423,6 +687,23 @@ def parse_amount(normalized: str, lang: str) -> Decimal | None:
     return value + Decimal(c) / 100
 
 
+def parse_number(normalized: str, lang: str) -> int | None:
+    """Parse a spoken or written non-negative whole number from a normalized utterance.
+
+    "two hundred fifty", "doscientos cincuenta", "250", with the same number-word reader as
+    :func:`parse_amount` (:func:`parse_cardinal`) and its carrier words, less the payment verbs.
+    The whole utterance must be the number: a decimal ("250.5"), a currency word ("250 dollars")
+    or any other word left over gives ``None``.
+    """
+    toks = [t for t in normalized.split() if t not in _NUMBER_CARRIERS[lang_family(lang)]]
+    if not toks:
+        return None
+    card = parse_cardinal(toks, 0, lang)
+    if card is None or card[1] != len(toks):
+        return None
+    return card[0]
+
+
 # ------------------------------------------------------------------------ dates
 
 MONTHS = {
@@ -438,7 +719,7 @@ MONTHS = {
         "diciembre": 12,
     },
 }
-_DATE_STOP = {
+DATE_STOP = {
     "en": {"the", "of", "on", "its", "it", "is", "please"},
     "es": {"el", "de", "del", "es", "por", "favor"},
 }
@@ -461,18 +742,25 @@ def _parse_day(toks: list[str], i: int, lang: str) -> tuple[int, int] | None:
     return card
 
 
-def _parse_year(toks: list[str], i: int, lang: str) -> tuple[int, int] | None:
+def parse_year(toks: list[str], i: int, lang: str) -> tuple[int, int] | None:
+    """The year (1900-2100) the words from ``i`` say, with the index after it: a number ("1985",
+    "nineteen eighty five", "two thousand five", "mil novecientos cinco") or two two-digit halves
+    ("twenty twenty six", "nineteen oh five")."""
     if i >= len(toks):
         return None
     card = parse_cardinal(toks, i, lang)
     if card is not None and 1900 <= card[0] <= 2100:
         return card
-    # "twenty twenty six"
+    # "twenty twenty six", "nineteen oh five"
     fam = lang_family(lang)
     if fam == "en":
         a = _parse_below_1000_en(toks, i)
         if a and 19 <= a[0] <= 21:
-            b = _parse_below_1000_en(toks, a[1])
+            j = a[1]
+            if j + 1 < len(toks) and toks[j] in _EN_OH and toks[j + 1] in _EN_UNITS \
+                    and toks[j + 1] not in _EN_OH and _EN_UNITS[toks[j + 1]] >= 1:
+                return a[0] * 100 + _EN_UNITS[toks[j + 1]], j + 2
+            b = _parse_below_1000_en(toks, j)
             if b and b[0] < 100:
                 return a[0] * 100 + b[0], b[1]
     return None
@@ -481,35 +769,49 @@ def _parse_year(toks: list[str], i: int, lang: str) -> tuple[int, int] | None:
 def parse_date_parts(normalized: str, lang: str, today: date) -> tuple[int, int, int | None] | None:
     """Return ``(month, day, year or None)``, or ``None`` when it isn't a date."""
     fam = lang_family(lang)
-    toks = [t for t in normalized.split() if t not in _DATE_STOP[fam]]
+    toks = [t for t in normalized.split() if t not in DATE_STOP[fam]]
     if len(toks) == 1 and toks[0] in _RELATIVE[fam]:
         d = date.fromordinal(today.toordinal() + _RELATIVE[fam][toks[0]])
         return d.month, d.day, d.year
     months = MONTHS[fam]
     if not toks:
         return None
-    month = day = None
-    i = 0
     if toks[0] in months:  # "october fifteenth"
         month = months[toks[0]]
-        parsed = _parse_day(toks, 1, lang)
-        if parsed is None:
-            return None
-        day, i = parsed
-    else:  # "fifteenth of october", "quince de octubre"
-        parsed = _parse_day(toks, 0, lang)
-        if parsed is None or parsed[1] >= len(toks) or toks[parsed[1]] not in months:
-            return None
-        day, i = parsed
-        month = months[toks[i]]
-        i += 1
-    year = None
-    if i < len(toks):
-        y = _parse_year(toks, i, lang)
-        if y is None or y[1] != len(toks):
-            return None
-        year = y[0]
-    return month, day, year
+        for day, i in _day_options(toks, 1, lang):
+            year = _rest_as_year(toks, i, lang)
+            if year is not False:
+                return month, day, year
+        return None
+    for day, i in _day_options(toks, 0, lang):  # "fifteenth of october", "quince de octubre"
+        if i < len(toks) and toks[i] in months:
+            year = _rest_as_year(toks, i + 1, lang)
+            if year is not False:
+                return months[toks[i]], day, year
+    return None
+
+
+def _day_options(toks: list[str], i: int, lang: str) -> list[tuple[int, int]]:
+    """Every way the words from ``i`` on start with a day, longest first. The longest reading
+    alone would take "twenty two" from "january twenty two thousand" and leave no year, when the
+    caller said January 20, 2000; the shorter readings let the rest be tried as the year."""
+    out: list[tuple[int, int]] = []
+    for end in range(len(toks), i, -1):
+        parsed = _parse_day(toks[:end], i, lang)
+        if parsed is not None and parsed[1] == end and 1 <= parsed[0] <= 31:
+            out.append(parsed)
+    return out
+
+
+def _rest_as_year(toks: list[str], i: int, lang: str) -> int | None | bool:
+    """The year the words from ``i`` to the end say, ``None`` when there are none, ``False`` when
+    they aren't one whole year."""
+    if i >= len(toks):
+        return None
+    y = parse_year(toks, i, lang)
+    if y is None or y[1] != len(toks):
+        return False
+    return y[0]
 
 
 # ------------------------------------------------------------------ number runs
@@ -597,3 +899,16 @@ def _read_digits(run_text: str, langs: Sequence[str]) -> str | None:
         if d:
             return d
     return None
+
+
+def says_yes_no(toks: Sequence[str], lang: str) -> bool:
+    """Some affirmation or denial phrase occurs in ``toks`` (normalized tokens) as a contiguous run
+    of whole tokens. A choice answer holding one may still be a reply to a question, so it never
+    finishes early."""
+    fam = lang_family(lang)
+    for phrase in YES_WORDS[fam] | NO_WORDS[fam]:
+        want = phrase.split()
+        k = len(want)
+        if any(list(toks[i:i + k]) == want for i in range(len(toks) - k + 1)):
+            return True
+    return False

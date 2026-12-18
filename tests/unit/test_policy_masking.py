@@ -19,7 +19,7 @@ from owlbank.policy import (
     Policy,
     PolicyError,
     PolicySectionError,
-    parse_mask,
+    parse_tool_mask,
     parse_masking,
 )
 from owlbank.masking_config import ToolMask
@@ -38,6 +38,12 @@ def doc(masking: Any = None, **tool_masks: Any) -> dict[str, Any]:
     for tool, mask in tool_masks.items():
         d["tools"][tool]["mask"] = mask
     return d
+
+
+def phrase_key(p: Policy, tool: str) -> str | None:
+    """The tool's masking phrase key as the bridge reads it, through :meth:`Policy.tool_mask`."""
+    mask = p.tool_mask(tool)
+    return None if mask is None else mask.phrase_key
 
 
 # --------------------------------------------------------------------------- masking section
@@ -149,28 +155,28 @@ def test_seed_without_masking_writes_no_item_and_reads_defaults() -> None:
 # --------------------------------------------------------------------------- per-tool mask
 
 
-def test_mask_phrase_key_for_masked_unmasked_and_unknown_tools() -> None:
+def test_mask_phrase_for_masked_unmasked_and_unknown_tools() -> None:
     p = Policy.from_dict(DOC)
-    assert p.mask_phrase_key("list_recent_transactions") == "mask.list_recent_transactions"
-    assert p.mask_phrase_key("change_address") == "mask.change_address"
-    assert p.mask_phrase_key("get_balance") == "mask.get_balance"
-    assert p.mask_phrase_key("make_payment") == "mask.make_payment"
-    assert p.mask_phrase_key("transfer_funds") == "mask.transfer_funds"
+    assert phrase_key(p, "list_recent_transactions") == "mask.list_recent_transactions"
+    assert phrase_key(p, "change_address") == "mask.change_address"
+    assert phrase_key(p, "get_balance") == "mask.get_balance"
+    assert phrase_key(p, "make_payment") == "mask.make_payment"
+    assert phrase_key(p, "transfer_funds") == "mask.transfer_funds"
     for tool in ("authenticate", "escalate", "faq_lookup"):
-        assert p.mask_phrase_key(tool) is None
-    assert p.mask_phrase_key("no_such_tool") is None
+        assert phrase_key(p, tool) is None
+    assert phrase_key(p, "no_such_tool") is None
 
 
 def test_explicit_null_mask_is_no_phrase() -> None:
-    assert Policy.from_dict(doc(None, get_balance=None)).mask_phrase_key("get_balance") is None
-    assert parse_mask("get_balance", {"mask": None}) is None
+    assert phrase_key(Policy.from_dict(doc(None, get_balance=None)), "get_balance") is None
+    assert parse_tool_mask("get_balance", {"mask": None}) is None
 
 
 def test_mask_allowed_on_any_tool_kind() -> None:
     p = Policy.from_dict(doc(None, faq_lookup={"phrase_key": "mask.faq_lookup"},
                              escalate={"phrase_key": "mask.escalate"}))
-    assert p.mask_phrase_key("faq_lookup") == "mask.faq_lookup"
-    assert p.mask_phrase_key("escalate") == "mask.escalate"
+    assert phrase_key(p, "faq_lookup") == "mask.faq_lookup"
+    assert phrase_key(p, "escalate") == "mask.escalate"
 
 
 @pytest.mark.parametrize("mask", [
@@ -182,11 +188,11 @@ def test_mask_allowed_on_any_tool_kind() -> None:
 def test_invalid_mask_row_is_no_phrase_and_an_error(
         mask: Any, caplog: pytest.LogCaptureFixture) -> None:
     with pytest.raises(PolicySectionError) as exc:
-        parse_mask("get_balance", {"mask": mask})
+        parse_tool_mask("get_balance", {"mask": mask})
     assert exc.value.field.startswith("tools.get_balance.mask")
     with caplog.at_level(logging.ERROR, logger="owlbank.policy"):
         p = Policy.from_dict(doc(None, get_balance=mask))
-    assert p.mask_phrase_key("get_balance") is None
+    assert phrase_key(p, "get_balance") is None
     assert "mask" not in p.tool_row("get_balance")  # type: ignore[operator]
     assert any("tools.get_balance.mask" in r.getMessage() and r.levelno == logging.ERROR
                for r in caplog.records)
@@ -198,11 +204,11 @@ def test_unknown_mask_field_is_an_error_and_the_phrase_is_kept(
         caplog: pytest.LogCaptureFixture) -> None:
     mask = {"phrase_key": "mask.get_balance", "extra": 1}
     with pytest.raises(PolicySectionError) as exc:
-        parse_mask("get_balance", {"mask": mask})
+        parse_tool_mask("get_balance", {"mask": mask})
     assert exc.value.field == "tools.get_balance.mask.extra"
     with caplog.at_level(logging.ERROR, logger="owlbank.policy"):
         p = Policy.from_dict(doc(None, get_balance=mask))
-    assert p.mask_phrase_key("get_balance") == "mask.get_balance"
+    assert phrase_key(p, "get_balance") == "mask.get_balance"
     assert any("tools.get_balance.mask.extra" in r.getMessage() for r in caplog.records)
     with pytest.raises(PolicyError):
         Policy.to_items(doc(None, get_balance=mask))
@@ -228,7 +234,7 @@ def test_bad_per_tool_delay_keeps_the_phrase_and_uses_the_default(
         caplog: pytest.LogCaptureFixture) -> None:
     mask = {"phrase_key": "mask.get_balance", "after_ms": 10001, "handoff_wait_ms": 100}
     with pytest.raises(PolicySectionError) as exc:
-        parse_mask("get_balance", {"mask": mask})
+        parse_tool_mask("get_balance", {"mask": mask})
     assert exc.value.field == "tools.get_balance.mask.after_ms"
     with caplog.at_level(logging.ERROR, logger="owlbank.policy"):
         p = Policy.from_dict(doc(None, get_balance=mask))
@@ -246,7 +252,7 @@ def test_masks_round_trip_through_the_store() -> None:
     assert "mask" not in store.get("policy", {"pk": "tool#authenticate"})  # type: ignore[operator]
     a, b = Policy.from_dict(DOC), Policy.from_store(store)
     for tool in a.tools:
-        assert a.mask_phrase_key(tool) == b.mask_phrase_key(tool)
+        assert phrase_key(a, tool) == phrase_key(b, tool)
         assert a.tool_row(tool) == b.tool_row(tool)
     assert "mask" not in (a.tool_row("get_balance") or {}).get("extra", {})
 

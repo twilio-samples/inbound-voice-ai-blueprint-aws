@@ -27,7 +27,7 @@ import pytest
 from lambdas.frontdoor import gathers
 from lambdas.frontdoor.app import PHONE_SETTLE_ENV, FrontDoorConfig
 from lambdas.frontdoor.calls import FakeCallUpdater
-from owlbank.slots import SlotDecl, early_phone
+from owlbank.slots import Decl, early_phone
 from owlbank.store import MemoryStore
 from tests.component.test_frontdoor_login import (
     PHONE_Q, THOMAS_KEYED, UNKNOWN_KEYED, ZIP_Q, auth_payloads, keyed_harness, keyed_teardown,
@@ -35,7 +35,7 @@ from tests.component.test_frontdoor_login import (
 from tests.component.test_frontdoor_support import CLOCK, THOMAS, Harness, says, sid
 
 EN = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
-PHONE = SlotDecl(slot_type="digits", constraints={"length": 10})
+PHONE = Decl(slot_type="phone", constraints={"length": 10})
 
 
 def words(digits: str) -> str:

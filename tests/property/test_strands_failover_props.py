@@ -11,7 +11,8 @@ real guarded models and the fake AgentCore Memory:
 * nothing of an abandoned call is spoken, and the history and Memory hold the caller's message
   exactly once.
 
-Each example runs on asyncio or uvloop (drawn); nothing waits for a timer to be on time.
+Each example runs on asyncio or uvloop (drawn); nothing waits for a timer to be on time. The guards
+read :data:`STALL_CLOCK`, so only a ``hang`` misses the deadline, however busy the machine.
 
 Over generated per-entry behaviours across several turns (so the entry of each
 call is whatever the failover decisions made it): the request sent to entry ``e`` carries exactly
@@ -40,6 +41,7 @@ from owlbank.failover.classify import REQUEST_ERROR_PREFIX
 from tac_bridge.agent_client import AgentError, TextDelta
 from tac_bridge.agent_client_strands import ModelEntry, StrandsAgentClient, StrandsSettings
 from tests.strands_fakes import (
+    STALL_CLOCK,
     Call,
     FakeMemoryData,
     FakeModel,
@@ -77,7 +79,7 @@ class LoggedModel(FakeModel):
         self.log.append((self.index, b))
         n = len(self.log)
         if b == "hang":
-            await asyncio.sleep(30)
+            await STALL_CLOCK.stall(30)
         if b == "hard":
             raise client_error("ThrottlingException")
         if b == "request":
@@ -144,7 +146,7 @@ def test_end_to_end(case: dict[str, Any]) -> None:
             StrandsSettings(models=tuple(ModelEntry(id=IDS[i], **shapes[i]) for i in range(n)),  # type: ignore[arg-type]
                             region="us-east-1", memory_id="mem-1"),
             model_factory=lambda one, _sid: fakes[IDS.index(one.primary.id)], gateway_tools=default_gateway(),
-            session_manager_factory=memory_factory(data), failover_state=state)
+            session_manager_factory=memory_factory(data), failover_state=state, guard_clock=STALL_CLOCK)
 
         async def go() -> tuple[list[Any], BaseException | None]:
             out: list[Any] = []
@@ -267,7 +269,7 @@ def test_an_entry_is_sent_only_the_reasoning_it_produced(case: dict[str, Any]) -
         StrandsSettings(models=tuple(ModelEntry(id=IDS[i], **shapes[i]) for i in range(n)),  # type: ignore[arg-type]
                         region="us-east-1"),
         model_factory=lambda one, _sid: fakes[IDS.index(one.primary.id)], gateway_tools=default_gateway(),
-        failover_state=failover_state(n, ["healthy"] * n))
+        failover_state=failover_state(n, ["healthy"] * n), guard_clock=STALL_CLOCK)
     holder["client"] = client
 
     async def go() -> None:

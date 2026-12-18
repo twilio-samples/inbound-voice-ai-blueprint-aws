@@ -79,24 +79,14 @@ def test_factors_cumulative_in_policy_order(policy: Policy) -> None:
     assert policy.factors(3) == ["ani_match", "zip", "ssn4", "otp"]
 
 
-def test_missing_factors(policy: Policy) -> None:
-    assert policy.missing_factors({"ani_match", "zip"}, 3) == ["ssn4", "otp"]
-    assert policy.missing_factors({"otp", "ani_match"}, 3) == ["zip", "ssn4"]
-    assert policy.missing_factors(set(), 1) == ["ani_match", "zip"]
-    assert policy.missing_factors({"ani_match", "zip", "ssn4"}, 2) == []
-    assert policy.missing_factors(set(), 0) == []
-
-
 @pytest.mark.parametrize("level", [-1, 4, 99])
 def test_bad_level_rejected(policy: Policy, level: int) -> None:
     with pytest.raises(PolicyError):
         policy.factors(level)
-    with pytest.raises(PolicyError):
-        policy.missing_factors(set(), level)
 
 
 def test_factor_definition(policy: Policy) -> None:
-    assert policy.factor("ssn4")["promptKey"] == "factor.ssn4"
+    assert policy.factor("ssn4")["labelKey"] == "label.ssn4"
     assert policy.factor("ani_match") is None
 
 

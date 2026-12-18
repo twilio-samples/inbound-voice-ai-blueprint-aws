@@ -59,6 +59,8 @@ from tests.strands_fakes import (
 )
 
 BRIDGE_LOG = "tac_bridge.bridge"
+#: The simulator's wait for each reply (seconds): liveness only, far above a turn's time.
+REPLY_WAIT_S = 20.0
 REASONING = "<thinking>\nEl cliente pregunta por su saldo.\n</thinking>"
 ANSWER = "Setenta y cinco dólares."
 LIVE = REASONING + "\n\n" + ANSWER  # as Haiku 4.5 wrote it
@@ -504,7 +506,9 @@ def traced_call(content: str, redact: Any = None) -> tuple[list[Any], list[dict[
     async def session() -> list[dict[str, Any]]:
         sim = rig.sim()
         await sim.connect()
-        frames = await sim.prompt("¿Cuál es mi saldo?")
+        # A real BedrockModel (its boto client built on this turn) with tracing on: a long reply
+        # wait keeps a busy machine from failing the turn; the spans are what is checked.
+        frames = await sim.prompt("¿Cuál es mi saldo?", timeout=REPLY_WAIT_S)
         await sim.hangup()
         rig.bridge.session_end(CALL_SID, "closed")
         await rig.bridge.wait_idle()

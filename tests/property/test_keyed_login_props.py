@@ -212,12 +212,12 @@ def test_the_words_after_a_miss_never_depend_on_the_number(ani, misses) -> None:
                 if not phone_open(h, CALL):
                     break
                 h.factor(CALL, a)
-            return [k for k in prompt_keys(h, CALL) if not k.startswith("clarify.")]
+            return prompt_keys(h, CALL)
     numbers = [m for m in misses if len(m) == 10][:2]
     assume(len(numbers) == 2)
     reference = run(["2025550177", "2025550188"])
     assert run(numbers) == reference
-    assert reference[-2:] == ["login.phone_number_retry", "greeting.unverified"]
+    assert reference[-2:] == ["keyed_login.phone.no_match2", "greeting.unverified"]
 
 
 

@@ -3,8 +3,8 @@
 Several bridge processes (each a real :class:`StrandsAgentClient` over scripted fake models with the
 real ``GuardedModel``, a real :class:`FleetReporter` and :class:`FleetReader`) share one in-memory
 ``modelstats`` table with the real poller (``lambdas.model_poller.service.run_cycle`` over a fake
-Bedrock). The bridges' first-token deadlines are real (50 ms, so a stalled first token is a miss); the
-fleet's time (bucket times, the record's age, the poller's dwell and ping spacing) is a fake clock
+Bedrock). The bridges' first-token deadlines are 50 ms on :data:`STALL_CLOCK` (a stalled first token
+is a miss; an answer never is, however busy the machine); the fleet's time (bucket times, the record's age, the poller's dwell and ping spacing) is a fake clock
 the test moves, the reporter and reader flush and read when the test says. Both event loops run it
 (asyncio and uvloop).
 
@@ -43,7 +43,7 @@ from tac_bridge.failover_wiring import _Events
 from tac_bridge.fleet import TABLE, FleetReader, FleetReporter
 from tac_bridge.model_metrics import ActiveRankMonitor, ModelMetrics
 from tests.model_poller_fakes import FakeBedrock, FakeTime, InlineExecutor, Ping, models_env, states
-from tests.strands_fakes import client_error, collect, text_msg
+from tests.strands_fakes import STALL_CLOCK, client_error, collect, text_msg
 from tests.unit.test_strands_failover import EntryModel, Hang
 
 IDS = ("us.anthropic.claude-haiku-5-5", "us.anthropic.claude-haiku-4-5", "us.anthropic.claude-sonnet-5-5")
@@ -89,7 +89,7 @@ class Bridge:
         settings = StrandsSettings(models=tuple(ModelEntry(id=m, **SHAPES[i])  # type: ignore[arg-type]
                                                 for i, m in enumerate(IDS)), region="us-east-1")
         self.client = StrandsAgentClient(settings, model_factory=lambda one, _sid: by_id[one.primary.id],
-                                         failover_state=FailoverState(fleet_settings()))
+                                         failover_state=FailoverState(fleet_settings()), guard_clock=STALL_CLOCK)
         self.reader = FleetReader(store, model_ids=IDS, wall=ft.wall)
         state = self.client.failover
         self.reporter = FleetReporter(store, model_ids=IDS, report_every=self.reader.report_every,

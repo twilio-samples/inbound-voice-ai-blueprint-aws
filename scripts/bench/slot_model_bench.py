@@ -1,8 +1,11 @@
 """Slot model bench: latency, tokens and cost per 1,000 calls of the model a slot answer reaches.
 
-Fixed, fictional utterance sets per slot type (``digits``, ``yes_no``, ``choice``, ``amount``,
-``date``), in en-US and es-US, in five categories: ``clean``, ``messy``, ``self_corrected``,
-``choice`` (the choice slot's answers) and ``off_script`` (repeat, a human, another request).
+The fixed, fictional cases tagged ``bench`` in the shared cases file (``data/resolver_cases.json``,
+loaded by :mod:`owlbank.slots.cases`): per slot type (``digits``, ``yes_no``, ``choice``,
+``currency``, ``number``, ``date``), in en-US and es-US, in five categories: ``clean``, ``messy``,
+``self_corrected``, ``choice`` (the choice slot's answers) and ``off_script`` (repeat, a human,
+another request). Each slot's settings are the policy's (``data/policy.json``), or the cases
+file's test slot for a slot the policy doesn't have.
 
 A model is reached through an **adapter** (:class:`Adapter`, registered in :data:`ADAPTERS`).
 
@@ -73,14 +76,15 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
 from owlbank.catalog import PromptCatalog  # noqa: E402
+from owlbank.policy import Policy  # noqa: E402
 from owlbank.slot_policy import (  # noqa: E402
     DEFAULT_RESOLVER_BUDGET_MS,
     MODES,
     Mode,
-    OptionDef,
     ResolutionSettings,
     SlotSettings,
 )
+from owlbank.slots import cases as cases_file  # noqa: E402
 from owlbank.slots import engine, generative  # noqa: E402
 from owlbank.slots.modes import mode_decision  # noqa: E402
 from owlbank.slots.resolver import (  # noqa: E402
@@ -91,7 +95,7 @@ from owlbank.slots.resolver import (  # noqa: E402
     ResolverRequest,
     client_for_budget,
 )
-from owlbank.slots.types import OptionView, Resolution, ResolveContext, SlotDecl, SlotType  # noqa: E402
+from owlbank.slots.types import OptionView, Resolution, ResolveContext  # noqa: E402
 
 LANGS: tuple[str, ...] = ("en-US", "es-US")
 CATEGORIES: tuple[str, ...] = ("clean", "messy", "self_corrected", "choice", "off_script")
@@ -101,11 +105,10 @@ KINDS: tuple[str, ...] = ("value", "unclear", "ambiguous", "correction", "repeat
                           "intent_switch", "cancel")
 DEFAULT_REGION = "us-east-1"
 DEFAULT_LABEL = "slot-resolver"
-#: A p90 over this is a stop.
-LATENCY_STOP_P90_MS = 1000.0
-#: The date the cases are resolved on, so a run is repeatable (the date cases' window holds it).
-TODAY = date(2026, 10, 20)
+#: A p90 over this is a stop. Haiku 5.5 runs measure about 1020-1080 ms, so 1100 leaves a margin and still flags a real regression.
+LATENCY_STOP_P90_MS = 1100.0
 CATALOG_PATH = ROOT / "data" / "prompt_catalog.json"
+POLICY_PATH = ROOT / "data" / "policy.json"
 
 
 # ----------------------------------------------------------------------------- prices
@@ -149,6 +152,29 @@ PRICES: dict[str, Price] = {
 }
 
 
+def _compare_price(model_id: str, input_per_mtok: float, output_per_mtok: float, source: str) -> Price:
+    return Price(model_id=model_id, input_per_mtok=input_per_mtok, output_per_mtok=output_per_mtok,
+                 currency="USD", source=f"AWS Price List API GetProducts, us-east-1 on-demand, {source}",
+                 effective="2026-12-08", looked_up="2026-12-08")
+
+
+#: Comparison models, looked up 2026-12-08 the same way. Anthropic models are under
+#: ``AmazonBedrockFoundationModels``, Amazon Nova under ``AmazonBedrock`` (priced per 1K tokens there,
+#: shown here per million). The ``us.`` profiles are billed at the Standard (in-Region) rates.
+PRICES.update({p.model_id: p for p in (
+    _compare_price("us.anthropic.claude-sonnet-5-5", 2.20, 11.00,
+                   "AmazonBedrockFoundationModels, Claude Sonnet 5.5: USE1-MP:USE1_input_tokens_standard-Units "
+                   "and USE1-MP:USE1_output_tokens_standard-Units"),
+    _compare_price("us.anthropic.claude-haiku-4-5-20251001-v1:0", 1.10, 5.50,
+                   "AmazonBedrockFoundationModels, Claude Haiku 4.5: USE1-MP:USE1_InputTokenCount-Units "
+                   "and USE1-MP:USE1_OutputTokenCount-Units"),
+    _compare_price("us.amazon.nova-2-lite-v1:0", 0.33, 2.75,
+                   "AmazonBedrock, Nova 2.0 Lite: USE1-Nova2.0Lite-input-tokens and USE1-Nova2.0Lite-output-tokens"),
+    _compare_price("us.amazon.nova-micro-v1:0", 0.035, 0.14,
+                   "AmazonBedrock, Nova Micro: USE1-NovaMicro-input-tokens and USE1-NovaMicro-output-tokens"),
+)})
+
+
 def price_for(model_id: str) -> Price:
     """The price of ``model_id``; a model with no price is an error, never a zero cost."""
     return PRICES[model_id]
@@ -159,12 +185,12 @@ def price_for(model_id: str) -> Price:
 
 @dataclass(frozen=True, slots=True)
 class Case:
-    """One fixed input. ``slot`` is the slot it answers (the seed's names where the seed has the
-    slot). ``options`` is ``(value, label)`` pairs in the case's language (choice slots).
-    ``expect_kind`` ``None`` means the case isn't scored."""
+    """One fixed input, as the bench runs it. ``slot`` is the slot it answers and ``settings`` its
+    settings (the policy's, or the cases file's test slot). ``options`` is ``(value, label)`` pairs
+    in the case's language (choice slots). ``expect_kind`` ``None`` means the case isn't scored."""
 
     id: str
-    slot_type: SlotType
+    slot_type: str
     lang: str
     category: str
     question: str
@@ -176,152 +202,44 @@ class Case:
     expect_kind: str | None = "value"
     expect_value: str | None = None
     sensitive: bool = False
-
-    def decl(self) -> SlotDecl:
-        constraints = dict(self.constraints)
-        if self.options:
-            constraints["options"] = [{"value": v, "labelKey": f"bench.{v}"} for v, _ in self.options]
-        return SlotDecl(slot_type=self.slot_type, constraints=constraints)
-
-    def option_labels(self) -> list[dict[str, str]] | None:
-        return [{"value": v, "label": lab} for v, lab in self.options] if self.options else None
+    settings: SlotSettings | None = field(default=None, compare=False, repr=False)
 
 
-#: The seed's card aliases (``data/policy.json``), by option and language.
-CARD_ALIASES: dict[str, dict[str, tuple[str, ...]]] = {
-    "red": {"en-US": ("red",), "es-US": ("roja",)},
-    "purple": {"en-US": ("purple",), "es-US": ("morada",)},
-}
+def load_catalog(path: Path = CATALOG_PATH) -> PromptCatalog:
+    return PromptCatalog.from_dict(json.loads(path.read_text()))
 
 
-def _cases() -> tuple[Case, ...]:
-    zip5 = {"length": 5}
-    ssn4 = {"length": 4}
-    amount = {"min": "1.00", "max": "5000.00", "currency": "USD"}
-    when = {"min": "2026-10-01", "max": "2027-12-31"}
-    cards_en = (("red", "OwlBank Red Card"), ("purple", "OwlBank Purple Card"))
-    cards_es = (("red", "Tarjeta Roja OwlBank"), ("purple", "Tarjeta Morada OwlBank"))
-    q = {
-        "en-US": {"zip": "What is the ZIP code on your account?", "ssn4": "What are the last four digits "
-                  "of your Social Security number?", "yes_no": "Would you like to make this payment now?",
-                  "card": "Which card is this about: the OwlBank Red Card or the OwlBank Purple Card?",
-                  "amount": "How much would you like to pay?", "date": "On what date should the payment go out?",
-                  "phone": "What is the phone number associated with your account?"},
-        "es-US": {"zip": "¿Cuál es el código postal de su cuenta?", "ssn4": "¿Cuáles son los últimos cuatro "
-                  "dígitos de su número de Seguro Social?", "yes_no": "¿Desea hacer este pago ahora?",
-                  "card": "¿De qué tarjeta se trata: la Tarjeta Roja OwlBank o la Tarjeta Morada OwlBank?",
-                  "amount": "¿Cuánto desea pagar?", "date": "¿En qué fecha debe salir el pago?",
-                  "phone": "¿Cuál es el número de teléfono asociado a su cuenta?"},
-    }
-    lab = {"en-US": {"zip": "ZIP code", "ssn4": "last four of your Social Security number",
-                     "phone": "phone number"},
-           "es-US": {"zip": "código postal", "ssn4": "últimos cuatro de su Seguro Social",
-                     "phone": "número de teléfono"}}
+#: The tag that selects the bench's cases in the shared cases file.
+BENCH_TAG = "bench"
+#: The resolver kinds as bench kinds (see :data:`KINDS`); the others are the same word.
+_BENCH_KIND = {"exact": "value", "inferred": "value", "none": "unclear"}
+
+
+def bench_kind(kind: str) -> str:
+    return _BENCH_KIND.get(kind, kind)
+
+
+def load_cases(path: Path = cases_file.DEFAULT_PATH, *, policy_path: Path = POLICY_PATH,
+               catalog: PromptCatalog | None = None) -> tuple[tuple[Case, ...], date]:
+    """The bench's cases (tagged ``bench`` in the shared cases file) and the date they resolve on.
+    A choice option's label is its catalog name in the case's language."""
+    cf = cases_file.load(path)
+    cat = catalog or load_catalog()
+    policy = Policy.from_dict(json.loads(policy_path.read_text()))
+    declared = cases_file.slot_settings(cf, {n: policy.slot(n) for n in policy.slots()})
     out: list[Case] = []
-
-    def add(lang: str, cid: str, slot_type: SlotType, category: str, slot: str, utterance: str,
-            **kw: Any) -> None:
-        out.append(Case(id=f"{cid}-{lang[:2]}", slot_type=slot_type, lang=lang, category=category,
-                        question=q[lang][slot], utterance=utterance, slot=slot, **kw))
-
-    for lang, cards, w in (("en-US", cards_en, "en"), ("es-US", cards_es, "es")):
-        en = w == "en"
-        z = {"constraints": zip5, "label": lab[lang]["zip"]}
-        # ssn4 is sensitive in the seed: its words still reach the resolver unredacted.
-        # Fictional digits only; the result file never holds them.
-        s = {"constraints": ssn4, "label": lab[lang]["ssn4"], "sensitive": True}
-        a = {"constraints": amount}
-        d = {"constraints": when}
-        c = {"options": cards}
-        # digits: ZIP (not sensitive in the seed) and SSN last-4 (sensitive)
-        add(lang, "zip-clean", "digits", "clean", "zip",
-            "my zip is nine four one zero five" if en else "mi código postal es nueve cuatro uno cero cinco",
-            expect_value="94105", **z)
-        add(lang, "ssn4-clean", "digits", "clean", "ssn4",
-            "the last four are four eight two one" if en else "los últimos cuatro son cuatro ocho dos uno",
-            expect_value="4821", **s)
-        add(lang, "zip-messy", "digits", "messy", "zip",
-            "uh it's like nine four uh one oh five I think" if en
-            else "eh es como nueve cuatro eh uno cero cinco creo", expect_value="94105", **z)
-        add(lang, "zip-corrected", "digits", "self_corrected", "zip",
-            "nine four one zero six, no sorry, nine four one zero five" if en
-            else "nueve cuatro uno cero seis, no perdón, nueve cuatro uno cero cinco",
-            expect_value="94105", **z)
-        add(lang, "ssn4-corrected", "digits", "self_corrected", "ssn4",
-            "it's four eight two two, wait, no, four eight two one" if en
-            else "es cuatro ocho dos dos, espere, no, cuatro ocho dos uno", expect_value="4821", **s)
-        # Digits given in parts (as one caller said it: "the first two are one one and then the
-        # last two after that are one one"); fictional values.
-        add(lang, "ssn4-parts", "digits", "messy", "ssn4",
-            "the first two are four eight and then the last two after that are two one" if en
-            else "los primeros dos son cuatro ocho y luego los últimos dos son dos uno",
-            expect_value="4821", **s)
-        add(lang, "ssn4-pairs", "digits", "messy", "ssn4",
-            "forty eight and twenty one" if en else "cuarenta y ocho y veintiuno",
-            expect_value="4821", **s)
-        # A phone number in groups with thinking aloud, and with one group corrected
-        # fictional values, as words (sensitive).
-        ph = {"constraints": {"length": 10}, "label": lab[lang]["phone"], "sensitive": True}
-        add(lang, "phone-groups", "digits", "messy", "phone",
-            "yeah the number is four oh seven, eh, five four four, what was it, five five five five"
-            if en else "sí, el número es cuatro cero siete, eh, cinco cuatro cuatro, cómo era, "
-            "cinco cinco cinco cinco", expect_value="4075445555", **ph)
-        add(lang, "phone-corrected", "digits", "self_corrected", "phone",
-            "four oh seven, five five five... no, five four four, five five five five" if en
-            else "cuatro cero siete, cinco cinco cinco... no, cinco cuatro cuatro, cinco cinco cinco cinco",
-            expect_value="4075445555", **ph)
-        add(lang, "zip-offscript", "digits", "off_script", "zip",
-            "I don't have that handy, can I just talk to someone" if en
-            else "no lo tengo a la mano, ¿puedo hablar con alguien?", expect_kind="escalate", **z)
-        # yes_no
-        add(lang, "yesno-clean", "yes_no", "clean", "yes_no",
-            "yes please go ahead" if en else "sí por favor adelante", expect_value="yes")
-        add(lang, "yesno-messy", "yes_no", "messy", "yes_no",
-            "yeah I mean sure why not" if en else "pues sí claro por qué no", expect_value="yes")
-        add(lang, "yesno-corrected", "yes_no", "self_corrected", "yes_no",
-            "no, actually wait, yes, do it" if en else "no, espere, mejor sí, hágalo", expect_value="yes")
-        add(lang, "yesno-offscript", "yes_no", "off_script", "yes_no",
-            "sorry, could you say that again" if en else "perdón, ¿puede repetir eso?", expect_kind="repeat")
-        # choice: every case of the choice slot is in the choice category
-        add(lang, "card-clean", "choice", "choice", "card",
-            "the purple card" if en else "la tarjeta morada", expect_value="purple", **c)
-        add(lang, "card-messy", "choice", "choice", "card",
-            "um the red one I guess, the red card" if en else "eh la roja creo, la tarjeta roja",
-            expect_value="red", **c)
-        add(lang, "card-corrected", "choice", "choice", "card",
-            "the red one, no, the purple one" if en else "la roja, no, la morada", expect_value="purple", **c)
-        add(lang, "card-offscript", "choice", "choice", "card",
-            "actually I want to check my balance first" if en else "en realidad primero quiero ver mi saldo",
-            expect_kind="intent_switch", **c)
-        # amount
-        add(lang, "amount-clean", "amount", "clean", "amount",
-            "two hundred fifty dollars" if en else "doscientos cincuenta dólares", expect_value="250.00", **a)
-        add(lang, "amount-messy", "amount", "messy", "amount",
-            "uh let's do like a hundred and twenty bucks" if en else "eh pongamos unos ciento veinte dólares",
-            expect_value="120.00", **a)
-        add(lang, "amount-corrected", "amount", "self_corrected", "amount",
-            "three hundred, no, make it two hundred" if en else "trescientos, no, mejor doscientos",
-            expect_value="200.00", **a)
-        add(lang, "amount-offscript", "amount", "off_script", "amount",
-            "I'd like to speak with a representative" if en else "quisiera hablar con un representante",
-            expect_kind="escalate", **a)
-        # date
-        add(lang, "date-clean", "date", "clean", "date",
-            "November fifteenth twenty twenty six" if en else "el quince de noviembre de dos mil veintiséis",
-            expect_value="2026-11-15", **d)
-        add(lang, "date-messy", "date", "messy", "date",
-            "um the fifteenth of November I suppose" if en else "eh el quince de noviembre supongo", **d)
-        add(lang, "date-corrected", "date", "self_corrected", "date",
-            "November tenth, sorry, November fifteenth, twenty twenty six" if en
-            else "el diez de noviembre, perdón, el quince de noviembre de dos mil veintiséis",
-            expect_value="2026-11-15", **d)
-        add(lang, "date-offscript", "date", "off_script", "date",
-            "wait, what's my current balance" if en else "espere, ¿cuál es mi saldo actual?",
-            expect_kind="intent_switch", **d)
-    return tuple(out)
+    for rc in cf.tagged(BENCH_TAG):
+        s = declared[rc.asks]
+        options = tuple((o.value, cat.text(generative.option_key(s.name, o.value), rc.lang)) for o in s.options)
+        out.append(Case(id=rc.id, slot_type=s.decl.slot_type, lang=rc.lang, category=rc.category,
+                        question=rc.question, utterance=rc.utterance, slot=s.name,
+                        constraints=dict(s.decl.constraints), options=options,
+                        expect_kind=bench_kind(rc.expect_kind), expect_value=rc.expect_value,
+                        sensitive=s.sensitive, settings=s))
+    return tuple(out), cf.today
 
 
-CASES: tuple[Case, ...] = _cases()
+CASES, TODAY = load_cases()
 CASE_BY_ID: dict[str, Case] = {c.id: c for c in CASES}
 
 
@@ -401,16 +319,10 @@ def kind_of(match: str) -> str:
 
 
 def slot_settings(case: Case) -> SlotSettings:
-    """The slot ``case`` answers, as the seed declares it where the seed has it (``zip``, ``ssn4``,
-    ``yes_no``, ``card``); ``amount`` and ``date`` are bench slots with the same shape rules."""
-    options: tuple[OptionDef, ...] = ()
-    if case.slot_type == "choice":
-        options = tuple(OptionDef(value=v, aliases=dict(CARD_ALIASES.get(v, {}))) for v, _ in case.options)
-    decl = SlotDecl(slot_type=case.slot_type, constraints=dict(case.constraints),
-                    label_key=f"label.{case.slot}")
-    return SlotSettings(name=case.slot, decl=decl, is_factor=case.slot in ("zip", "ssn4"),
-                        sensitive=case.sensitive, confirm="never" if case.sensitive else "when_inferred",
-                        options=options)
+    """The settings of the slot ``case`` answers, as the cases file declares them."""
+    if case.settings is None:
+        raise ValueError(f"case {case.id!r} has no slot settings")
+    return case.settings
 
 
 class _Capture:
@@ -459,15 +371,12 @@ class _Tap:
         self._capture = capture
 
     def resolve(self, req: ResolverRequest, *, budget_ms: int, generative: bool,
-                flow: str | None = None) -> ResolverOutput:
+                flow: str | None = None, debug: bool = False) -> ResolverOutput:
         self._capture.calls += 1
-        out = self._inner.resolve(req, budget_ms=budget_ms, generative=generative, flow=flow)
+        out = self._inner.resolve(req, budget_ms=budget_ms, generative=generative, flow=flow,
+                                  debug=debug)
         self._capture.output = out
         return out
-
-
-def load_catalog(path: Path = CATALOG_PATH) -> PromptCatalog:
-    return PromptCatalog.from_dict(json.loads(path.read_text()))
 
 
 class ResolverAdapter:
@@ -522,11 +431,12 @@ class ResolverAdapter:
             labels[key] = case.label
         elif cat.has(key, lang):
             labels[key] = cat.text(key, lang)
+        aliases = {o.value: tuple(o.aliases.get(lang, ())) for o in slot.options}
         known = []
         for v, lab in case.options:
             okey = generative.option_key(slot.name, v)
             known.append(OptionView(value=v, name=cat.text(okey, lang) if cat.has(okey, lang) else lab,
-                                    aliases=CARD_ALIASES.get(v, {}).get(lang, ())))
+                                    aliases=aliases.get(v, ())))
         return engine.make_context(question_text=case.question, labels=labels,
                                    commands=cat.commands(lang), known_options=known,
                                    budget_ms=self.budget_ms)

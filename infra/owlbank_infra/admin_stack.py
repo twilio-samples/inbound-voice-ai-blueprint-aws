@@ -53,7 +53,7 @@ from aws_cdk import aws_secretsmanager as sm
 from aws_cdk import aws_wafv2 as waf
 from constructs import Construct
 
-from .compute_stack import LAMBDA_SRC_DIR, stage_lambda_source
+from .compute_stack import stage_lambda_source
 from .config import InfraConfig
 from .contract import REPO_ROOT, TTL_ATTRIBUTE, admin_api_routes
 from .grants import CATALOG_TABLE, catalog_scan_statement
@@ -445,8 +445,6 @@ class AdminStack(Stack):
                       tables: dict[str, ddb.ITable]) -> lambda_.Function:
         """``lambdas.admin_api.handler.handler``, packaged like the Compute stack's functions (the
         same staged ``src`` bundle; no third-party layer: it needs only the runtime's boto3)."""
-        if not LAMBDA_SRC_DIR.exists():  # Compute stages it first in the app; not when built alone
-            stage_lambda_source()
         logs = log_group(self, "ApiFnLogs", cfg=cfg, key=key, name="/owlbank/lambda/admin_api")
         role = iam.Role(self, "ApiFnRole", assumed_by=iam.ServicePrincipal("lambda.amazonaws.com"),
                         description="OwlBank admin console API Lambda (least privilege)")
@@ -475,7 +473,7 @@ class AdminStack(Stack):
             runtime=lambda_.Runtime.PYTHON_3_12,  # Python 3.12 everywhere
             architecture=lambda_.Architecture.ARM_64,
             handler="lambdas.admin_api.handler.handler",
-            code=lambda_.Code.from_asset(str(LAMBDA_SRC_DIR)),
+            code=lambda_.Code.from_asset(str(stage_lambda_source())),
             role=role,
             log_group=logs,
             timeout=Duration.seconds(API_FN_TIMEOUT_S),
@@ -533,8 +531,10 @@ class AdminStack(Stack):
             description="OwlBank admin console API (Cognito authorizer on every method; reachable "
                         "only through the console's CloudFront distribution)",
             endpoint_types=[apigw.EndpointType.REGIONAL],
-            # The account-level CloudWatch role is set by OwlBankApi (app_builder orders the
-            # stacks); a second AWS::ApiGateway::Account here would fight over that singleton.
+            # The stage logs through the role the account setting names: OwlBankApi sets it only
+            # when it manages the role, otherwise it is the account's existing one (app_builder
+            # orders the stacks). A second AWS::ApiGateway::Account here would fight over that
+            # singleton.
             cloud_watch_role=False,
             deploy_options=apigw.StageOptions(
                 stage_name=API_STAGE,

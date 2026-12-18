@@ -178,14 +178,14 @@ def test_got_it_precedes_the_second_factor_of_a_step_up(fd: Harness) -> None:
     assert says(root) == _gather_says(root)
     # Recorded like other prompts: the journal and the flow's spoken list.
     keys = _prompt_keys(fd, sid(4))
-    assert keys[-2:] == ["factor.ack", "factor.otp"]
+    assert keys[-2:] == ["factor.ack", "stepup.otp"]
     spoken = [s["template"] for s in fd.session(sid(4)).flow["spoken"]]
-    assert spoken[-2:] == ["factor.ack", "factor.otp"]
+    assert spoken[-2:] == ["factor.ack", "stepup.otp"]
     fd.factor(sid(4), OTP)
     env = fd.pending_result(sid(4))
     assert [(s.template, s.text) for s in env.spoken][1:4] == [
-        ("factor.ssn4", cat.text("factor.ssn4", EN)), ("factor.ack", ack),
-        ("factor.otp", cat.text("factor.otp", EN))]
+        ("stepup.ssn4", cat.text("stepup.ssn4", EN)), ("factor.ack", ack),
+        ("stepup.otp", cat.text("stepup.otp", EN))]
 
 
 def test_spanish_step_up_acknowledges_with_entendido(fd: Harness) -> None:

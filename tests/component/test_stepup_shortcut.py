@@ -325,7 +325,7 @@ def test_verified_step_up_goes_straight_to_the_read_back_then_pays(fd: Harness) 
     assert env.status == "completed" and env.tool == "make_payment" and env.next == "await_caller"
     assert env.data["executed"] is True
     assert [s.template for s in env.spoken] == [
-        "stepup.intro", "factor.ssn4", "factor.ack", "factor.otp", "stepup.success",
+        "stepup.intro", "stepup.ssn4", "factor.ack", "stepup.otp", "stepup.success",
         "confirm.make_payment", "confirm.make_payment.done", "common.anything_else"]
     # ...and the bridge sends it as the result for that same tool_use_id.
     assert fd.state(call).pending_tool.tool_use_id == "tu_pay"
@@ -341,7 +341,7 @@ def test_verified_step_up_then_no_cancels_with_the_step_up_in_spoken(fd: Harness
     env = fd.pending_result(call)
     assert env.status == CANCELLED_BY_CALLER and env.tool == "make_payment"
     assert [s.template for s in env.spoken][:5] == [
-        "stepup.intro", "factor.ssn4", "factor.ack", "factor.otp", "stepup.success"]
+        "stepup.intro", "stepup.ssn4", "factor.ack", "stepup.otp", "stepup.success"]
     assert bank_ops(fd, "make_payment") == []
 
 
@@ -391,7 +391,7 @@ def test_get_balance_pending_after_step_up_reads_the_balance_directly(fd: Harnes
     env = fd.pending_result(call)
     assert env.status == "completed" and env.tool == "get_balance" and env.next == "await_caller"
     assert env.data["available"] == "1234.56"
-    assert [s.template for s in env.spoken][:3] == ["stepup.intro", "factor.zip", "stepup.success"]
+    assert [s.template for s in env.spoken][:3] == ["stepup.intro", "stepup.zip", "stepup.success"]
     assert fd.state(call).pending_tool.tool_use_id == "tu_bal"
 
 
